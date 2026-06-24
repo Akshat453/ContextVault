@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+.venv/
+env/
+
+# Environment Variables
+.env
+.env.local
+.env.*
+
+# Django
+db.sqlite3
+*.log
+media/
+staticfiles/
+
+# Migrations (optional - keep if working in team)
+# */migrations/
+# !*/migrations/__init__.py
+
+# Python Build Files
+build/
+dist/
+*.egg-info/
+
+# IDEs
+.vscode/
+.idea/
+
+# MacOS
+.DS_Store
+
+# Windows
+Thumbs.db
+
+# Testing
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Node / React
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# Docker
+docker-compose.override.yml
+
+# Qdrant Local Storage
+qdrant_storage/
+
+# PostgreSQL Local Data
+postgres_data/
+
+# Temporary Files
+*.tmp
+*.temp
+
+# Secrets
+secrets.json
+credentials.json

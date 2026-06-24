@@ -1,0 +1,58 @@
+# =============================================================================
+# Internal Engineering Knowledge Search Platform - Requirements
+# =============================================================================
+
+# --- Core Django Stack ---
+Django==5.1.4                    # Web framework - project backbone
+djangorestframework==3.15.2      # REST API toolkit for building endpoints
+django-cors-headers==4.6.0       # CORS support for React frontend communication
+django-filter==24.3              # Filtering support for DRF querysets
+python-decouple==3.8             # Read environment variables from .env file
+gunicorn==23.0.0                 # Production WSGI server
+
+# --- Database ---
+psycopg2-binary==2.9.10          # PostgreSQL adapter for Django ORM
+
+# --- Vector Database (Qdrant) ---
+qdrant-client==1.12.1            # Python client to interact with Qdrant vector DB
+
+# --- Embeddings & ML ---
+sentence-transformers==3.3.1     # Generate text embeddings (multi-qa-MiniLM-L6-cos-v1)
+torch==2.5.1                     # PyTorch - required by sentence-transformers
+transformers==4.47.1             # Hugging Face transformers library
+
+# --- LLM Integration ---
+groq==0.25.0                   # Groq API client for ultra-fast LLM inference (Llama 3.3)
+
+# --- Document Processing & Chunking ---
+langchain==0.3.13                # LLM framework - used for text splitting
+langchain-text-splitters==0.3.4  # RecursiveCharacterTextSplitter for chunking
+PyMuPDF==1.25.1                  # Extract text from PDFs via fitz (better than pypdf for complex layouts)
+pypdf==5.1.0                     # Fallback PDF text extraction
+python-docx==1.1.2               # Extract text from Word (.docx) documents
+python-pptx==1.0.2               # Extract text from PowerPoint files
+openpyxl==3.1.5                  # Extract text from Excel files
+beautifulsoup4==4.12.3           # Parse HTML/XML documents
+markdown==3.7                    # Parse Markdown documents
+
+# --- OCR ---
+easyocr==1.7.2                   # OCR for scanned documents and images
+
+# --- Task Queue (for async document processing) ---
+celery==5.4.0                    # Distributed task queue for background jobs
+redis==5.2.1                     # Redis client - Celery message broker
+
+# --- Utilities ---
+requests==2.32.3                 # HTTP requests (health checks, API calls)
+numpy==1.26.4                    # Numerical operations for embeddings
+Pillow==11.1.0                   # Image processing (PDF image extraction → RGB for OCR)
+tqdm==4.67.1                     # Progress bars for batch processing
+python-magic==0.4.27             # File type detection for uploads
+PyYAML==6.0.2                    # YAML loader for organization context files
+
+# --- Development & Testing ---
+pytest==8.3.4                    # Testing framework
+pytest-django==4.9.0             # Django-specific pytest plugin
+factory-boy==3.3.1               # Test data factories
+black==24.10.0                   # Code formatter
+flake8==7.1.1                    # Linter

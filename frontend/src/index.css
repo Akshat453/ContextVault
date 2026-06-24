@@ -1,0 +1,87 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+/* ============================================================================
+   DESIGN SYSTEM — Internal Engineering Knowledge Search Platform
+   ============================================================================
+   Color palette inspired by Linear/Notion dark mode:
+   - Background: slate-950 (deep dark, easy on eyes)
+   - Surface: slate-900 (cards, sidebar)
+   - Border: slate-800 (subtle separation)
+   - Text primary: slate-100
+   - Text secondary: slate-400
+   - Accent: indigo-500 (professional, not aggressive)
+   ============================================================================ */
+
+/* Import Inter font — the modern standard for product UIs.
+   Used by Linear, Vercel, Raycast. Clean, highly legible at all sizes. */
+
+/* Global defaults */
+* {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+body {
+  background-color: #020617; /* slate-950 */
+  color: #f1f5f9; /* slate-100 */
+}
+
+/* Custom scrollbar — matches dark theme, thin and unobtrusive */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #334155; /* slate-700 */
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #475569; /* slate-600 */
+}
+
+/* Smooth scroll for citation jumps */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Skeleton loader animation — used instead of spinners for premium feel */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+  border-radius: 8px;
+}
+
+/* Toast enter/exit animations */
+@keyframes toast-in {
+  from { transform: translateX(100%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes toast-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(100%); opacity: 0; }
+}
+.toast-enter { animation: toast-in 0.3s ease-out; }
+.toast-exit { animation: toast-out 0.3s ease-in; }
+
+/* Timer bar shrink animation for toasts */
+@keyframes shrink {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+
+/* Fade-in for page transitions */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-enter {
+  animation: fadeIn 0.3s ease-out;
+}

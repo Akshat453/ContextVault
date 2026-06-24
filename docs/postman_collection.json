@@ -1,0 +1,116 @@
+{
+  "info": {
+    "name": "Knowledge Search Platform — Document API",
+    "description": "REST API endpoints for document management in the Internal Engineering Knowledge Search Platform.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Upload Document (Markdown)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": ""
+            },
+            {
+              "key": "team_owner",
+              "value": "Platform",
+              "type": "text"
+            },
+            {
+              "key": "doc_category",
+              "value": "runbook",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/api/documents/upload/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", "upload", ""]
+        }
+      }
+    },
+    {
+      "name": "List All Documents",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/documents/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", ""]
+        }
+      }
+    },
+    {
+      "name": "List Documents (Filter: status=indexed)",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/documents/?status=indexed",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", ""],
+          "query": [{"key": "status", "value": "indexed"}]
+        }
+      }
+    },
+    {
+      "name": "List Documents (Filter: team=SRE)",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/documents/?team=SRE",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", ""],
+          "query": [{"key": "team", "value": "SRE"}]
+        }
+      }
+    },
+    {
+      "name": "List Documents (Filter: category=runbook)",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/documents/?category=runbook",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", ""],
+          "query": [{"key": "category", "value": "runbook"}]
+        }
+      }
+    },
+    {
+      "name": "Get Document Detail",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{base_url}}/api/documents/{{document_id}}/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", "{{document_id}}", ""]
+        }
+      }
+    },
+    {
+      "name": "Delete Document",
+      "request": {
+        "method": "DELETE",
+        "url": {
+          "raw": "{{base_url}}/api/documents/{{document_id}}/delete/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "documents", "{{document_id}}", "delete", ""]
+        }
+      }
+    }
+  ]
+}

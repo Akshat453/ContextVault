@@ -1,0 +1,42 @@
+# ---------------------------------------------------------
+# org_config.yaml: Organisation Context Configuration
+# ---------------------------------------------------------
+# EXPLANATION OF CONCEPT:
+# This file allows a new organisation to "inject" their domain
+# knowledge directly into the application without altering code.
+# 
+# 1. 'teams' with 'aliases' maps custom team names (e.g. "API team")
+#    to standard categories (e.g. "Backend") for accurate search.
+# 2. 'terminology' helps the LLM understand company-specific jargon.
+# 3. 'system_prompt_addition' overrides the default LLM behavior
+#    with specific instructions (like defaulting to AWS).
+# 
+# The `load_org_config()` function parses this file and injects 
+# this context dynamically into PromptBuilder at query time.
+# ---------------------------------------------------------
+organisation:
+  name: "AcmeCorp Engineering"
+  domain: "cloud infrastructure"
+  teams:
+    - name: "Backend"
+      aliases: ["server", "API team", "python team"]
+    - name: "DevOps"
+      aliases: ["infra", "platform team", "SRE"]
+
+  terminology:
+    JWT: "JSON Web Token — used for authentication"
+    ADR: "Architecture Decision Record"
+    postmortem: "incident report written after an outage"
+
+  system_prompt_addition: |
+    This organisation builds cloud infrastructure software.
+    When answering questions about deployment, assume AWS unless
+    specified otherwise. The team uses Python and Django for
+    backend services.
+
+  doc_categories:
+    - adr
+    - runbook
+    - postmortem
+    - wiki
+    - readme
