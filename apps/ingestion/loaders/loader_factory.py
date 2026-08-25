@@ -22,6 +22,7 @@ WHY?
 """
 
 import logging
+import re
 from pathlib import Path
 
 from .pdf_loader import extract_text_from_pdf
@@ -30,7 +31,7 @@ from .markdown_loader import extract_text_from_markdown
 logger = logging.getLogger(__name__)
 
 
-def load_document(file_path: str, source_type: str) -> dict:
+def load_document(file_path: str, source_type: str, document_metadata: dict | None = None) -> dict:
     """
     Route document loading to the correct loader based on source_type.
 
@@ -61,8 +62,7 @@ def load_document(file_path: str, source_type: str) -> dict:
             },
         }
 
-    elif source_type in ('markdown', 'github'):
-        # GitHub READMEs and wiki pages are Markdown files
+    elif source_type == 'markdown':
         logger.info(f"Loading Markdown: {file_path_obj.name}")
         result = extract_text_from_markdown(file_path)
         return {
@@ -72,6 +72,32 @@ def load_document(file_path: str, source_type: str) -> dict:
             'metadata': {
                 'char_count': result.get('char_count', 0),
                 'headings': result.get('headings', []),
+            },
+        }
+
+    elif source_type == 'github':
+        logger.info(f"Loading GitHub file: {file_path_obj.name}")
+        if not file_path_obj.exists():
+            raise FileNotFoundError(f"File not found: {file_path}")
+        text = file_path_obj.read_text(encoding='utf-8', errors='replace')
+        headings = []
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            heading_match = re.match(r'^(#{1,6})\s+(.+)$', line.strip())
+            if heading_match:
+                headings.append({
+                    'level': len(heading_match.group(1)),
+                    'title': heading_match.group(2).strip(),
+                    'line_number': line_number,
+                })
+        return {
+            'text': text,
+            'source_type': source_type,
+            'extraction_method': 'github_file',
+            'metadata': {
+                'char_count': len(text),
+                'line_count': len(text.splitlines()) or 1,
+                'headings': headings,
+                'github': document_metadata or {},
             },
         }
 

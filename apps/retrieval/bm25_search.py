@@ -70,6 +70,7 @@ from django.contrib.postgres.search import (
     SearchVector,
 )
 from django.db.models import F
+from apps.ingestion.github_metadata import extract_github_result_fields
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +190,14 @@ class BM25SearchEngine:
                 queryset = queryset.filter(
                     document__source_type=filters['source_type']
                 )
+            if filters.get('file_type'):
+                queryset = queryset.filter(metadata__file_type=filters['file_type'])
+            if filters.get('exclude_source_type'):
+                queryset = queryset.exclude(
+                    document__source_type=filters['exclude_source_type']
+                )
+            if filters.get('exclude_file_type'):
+                queryset = queryset.exclude(metadata__file_type=filters['exclude_file_type'])
 
         # -----------------------------------------------------------------
         # STEP 4: Order by rank and limit
@@ -200,7 +209,8 @@ class BM25SearchEngine:
         # -----------------------------------------------------------------
         results = []
         for chunk in queryset:
-            results.append({
+            metadata = chunk.metadata or {}
+            result = {
                 'chunk_id': str(chunk.id),
                 'chunk_text': chunk.chunk_text,
                 'document_id': str(chunk.document_id),
@@ -214,11 +224,23 @@ class BM25SearchEngine:
                 'page_primary': chunk.page_primary,
                 'page_numbers': chunk.page_numbers,
                 'section_heading': chunk.section_heading,
-            })
+                'metadata': metadata,
+                'code_type': metadata.get('code_type'),
+                'language': metadata.get('language'),
+                'function_name': metadata.get('function_name', ''),
+            }
+            result.update(
+                extract_github_result_fields(
+                    source_type=chunk.document.source_type,
+                    document_title=chunk.document.title,
+                    metadata=metadata,
+                    source_url=chunk.document.source_url,
+                )
+            )
+            results.append(result)
 
         logger.info(
             f"BM25 search complete: {len(results)} results, "
             f"top score: {results[0]['bm25_score'] if results else 0}"
         )
         return results
-

@@ -10,9 +10,9 @@
  *   - Keyboard shortcut hint in the search link (⌘K)
  */
 import { NavLink, useLocation } from 'react-router-dom';
-import { Search, FileText, BarChart3, Zap, PanelLeftClose, PanelLeft, Settings, Building2 } from 'lucide-react';
+import { Search, FileText, BarChart3, Zap, PanelLeftClose, PanelLeft, Settings, Building2, LogOut } from 'lucide-react';
 import { useState, useContext } from 'react';
-import { OrgConfigContext } from '../App';
+import { AuthContext, OrgConfigContext } from '../App';
 
 const navItems = [
   { to: '/', label: 'Search', icon: Search, shortcut: '⌘K' },
@@ -39,6 +39,16 @@ export default function Sidebar() {
   const location = useLocation();
   // Fetch isConfigured from context to determine if we show the orange action dot
   const { configured } = useContext(OrgConfigContext);
+  const { user, logout } = useContext(AuthContext);
+  const isAdmin = user?.role === 'admin';
+  const canManageDocuments = user?.role === 'admin' || user?.role === 'editor';
+  const canViewAnalytics = user?.role === 'admin' || user?.role === 'editor';
+  const visibleNavItems = navItems.filter((item) => {
+    if (item.to === '/documents') return canManageDocuments;
+    if (item.to === '/analytics') return canViewAnalytics;
+    return true;
+  });
+  const visibleAdminItems = isAdmin ? adminNavItems : [];
 
   return (
     <>
@@ -62,7 +72,7 @@ export default function Sidebar() {
 
         {/* Nav items */}
         <nav className="flex-1 py-4 px-2 space-y-1">
-          {navItems.map(item => {
+          {visibleNavItems.map(item => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -100,11 +110,11 @@ export default function Sidebar() {
           })}
 
           <div className="pt-4 pb-1">
-            {!collapsed && <div className="px-3 mb-2 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Admin</div>}
-            {collapsed && <div className="w-full h-px bg-slate-800 my-2" />}
+            {visibleAdminItems.length > 0 && !collapsed && <div className="px-3 mb-2 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Admin</div>}
+            {visibleAdminItems.length > 0 && collapsed && <div className="w-full h-px bg-slate-800 my-2" />}
           </div>
 
-          {adminNavItems.map(item => {
+          {visibleAdminItems.map(item => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -138,7 +148,19 @@ export default function Sidebar() {
         </nav>
 
         {/* Collapse toggle — bottom of sidebar */}
-        <div className="p-2 border-t border-slate-800/60 flex-shrink-0">
+        <div className="p-2 border-t border-slate-800/60 flex-shrink-0 space-y-2">
+          <div className={`rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 ${collapsed ? 'text-center' : ''}`}>
+            <p className="text-xs font-semibold text-slate-200 truncate">{user?.username}</p>
+            {!collapsed && <p className="text-[11px] text-slate-500 capitalize">{user?.role}{user?.team ? ` • ${user.team}` : ''}</p>}
+          </div>
+          <button
+            onClick={logout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 rounded-lg transition-all text-xs"
+            title="Sign out"
+          >
+            <LogOut className="w-4 h-4" />
+            {!collapsed && <span>Sign Out</span>}
+          </button>
           <button
             onClick={() => setCollapsed(!collapsed)}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-slate-500 hover:text-slate-300 hover:bg-slate-800/60 rounded-lg transition-all text-xs"

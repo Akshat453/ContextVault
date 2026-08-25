@@ -9,11 +9,112 @@
  */
 import axios from 'axios';
 
+const ACCESS_TOKEN_STORAGE_KEY = 'ks_access_token';
+const REFRESH_TOKEN_STORAGE_KEY = 'ks_refresh_token';
+
 const api = axios.create({
   baseURL: '/api',
   headers: { 'Content-Type': 'application/json' },
   timeout: 30000, // 30s — LLM generation can take a while
 });
+
+export function getAccessToken() {
+  return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || '';
+}
+
+export function getRefreshToken() {
+  return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY) || '';
+}
+
+export function hasStoredAuthTokens() {
+  return Boolean(getAccessToken() || getRefreshToken());
+}
+
+export function setAuthTokens({ access, refresh }) {
+  if (access) localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, access);
+  if (refresh) localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refresh);
+}
+
+export function clearAuthTokens() {
+  localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+}
+
+api.interceptors.request.use((config) => {
+  const token = getAccessToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config || {};
+    const refreshToken = getRefreshToken();
+
+    if (
+      error.response?.status === 401 &&
+      refreshToken &&
+      !originalRequest._retry &&
+      !String(originalRequest.url || '').includes('/auth/')
+    ) {
+      originalRequest._retry = true;
+      try {
+        const refreshResponse = await axios.post('/api/auth/refresh/', { refresh: refreshToken });
+        setAuthTokens({
+          access: refreshResponse.data.access,
+          refresh: refreshResponse.data.refresh || refreshToken,
+        });
+        originalRequest.headers = originalRequest.headers || {};
+        originalRequest.headers.Authorization = `Bearer ${getAccessToken()}`;
+        return api(originalRequest);
+      } catch (refreshError) {
+        clearAuthTokens();
+        return Promise.reject(refreshError);
+      }
+    }
+
+    if (error.response?.status === 401) {
+      clearAuthTokens();
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+export async function loginUser(username, password) {
+  try {
+    const res = await api.post('/auth/login/', { username, password });
+    setAuthTokens({ access: res.data.access, refresh: res.data.refresh });
+    return { data: res.data, error: null };
+  } catch (err) {
+    return { data: null, error: err.response?.data?.detail || err.response?.data?.error || 'Login failed' };
+  }
+}
+
+export async function logoutUser() {
+  const refresh = getRefreshToken();
+  try {
+    if (refresh) {
+      await api.post('/auth/logout/', { refresh });
+    }
+  } catch (_) {
+    // Ignore logout API failures; local logout should still succeed.
+  } finally {
+    clearAuthTokens();
+  }
+}
+
+export async function getCurrentUser() {
+  try {
+    const res = await api.get('/users/me/');
+    return { data: res.data, error: null };
+  } catch (err) {
+    return { data: null, error: err.response?.data?.detail || err.response?.data?.error || err.message };
+  }
+}
 
 // ---------------------------------------------------------------------------
 // SEARCH
@@ -47,13 +148,25 @@ export async function uploadDocument(formData) {
   try {
     const res = await api.post('/documents/upload/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120000, // 2 min — large PDFs need time
+      timeout: 30000, // upload request should return quickly after queueing
     });
     return { data: res.data, error: null };
   } catch (err) {
-    // Upload endpoint returns { message } on 500, not { error }
     const msg = err.response?.data?.message || err.response?.data?.error || err.message;
     return { data: err.response?.data || null, error: msg };
+  }
+}
+
+export async function getDocumentDetail(id) {
+  try {
+    const res = await api.get(`/documents/${id}/`);
+    return { data: res.data, error: null, status: res.status };
+  } catch (err) {
+    return {
+      data: null,
+      error: err.response?.data?.error || err.response?.data?.detail || err.message,
+      status: err.response?.status || null,
+    };
   }
 }
 
@@ -194,6 +307,24 @@ export const startOrgSetup = async (payload) => {
 export const getSetupStatus = async (jobId) => {
   try {
     const res = await api.get(`/org/setup/status/${jobId}/`);
+    return { data: res.data, error: null };
+  } catch (err) {
+    return { data: null, error: err.response?.data?.error || err.message };
+  }
+};
+
+export const startCodebaseSync = async (payload) => {
+  try {
+    const res = await api.post('/org/sync/', payload);
+    return { data: res.data, error: null };
+  } catch (err) {
+    return { data: null, error: err.response?.data?.error || err.message };
+  }
+};
+
+export const getCodebaseSyncStatus = async (taskId) => {
+  try {
+    const res = await api.get(`/org/sync/status/${taskId}/`);
     return { data: res.data, error: null };
   } catch (err) {
     return { data: null, error: err.response?.data?.error || err.message };

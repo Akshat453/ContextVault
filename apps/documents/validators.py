@@ -29,13 +29,20 @@ separate file follows Django's convention (like Django's built-in
 validators in django.core.validators) and makes them testable in isolation.
 """
 
-import os
 import logging
+import os
 
 from django.core.exceptions import ValidationError
 from django.conf import settings
 
+from apps.core.security import sanitize_markdown_content
+
 logger = logging.getLogger(__name__)
+
+try:
+    import magic
+except ImportError:  # pragma: no cover - depends on host libmagic availability
+    magic = None
 
 # Allowed file extensions and their corresponding source_type
 ALLOWED_EXTENSIONS = {
@@ -46,6 +53,52 @@ ALLOWED_EXTENSIONS = {
     '.txt': 'markdown',
     '.rst': 'markdown',
 }
+
+ALLOWED_MIME_TYPES = {
+    'application/pdf': 'pdf',
+    'text/markdown': 'markdown',
+    'text/x-markdown': 'markdown',
+    'text/plain': 'markdown',
+}
+
+EXTENSION_ALLOWED_MIME_TYPES = {
+    '.pdf': {'application/pdf'},
+    '.md': {'text/markdown', 'text/x-markdown', 'text/plain'},
+    '.markdown': {'text/markdown', 'text/x-markdown', 'text/plain'},
+    '.mdown': {'text/markdown', 'text/x-markdown', 'text/plain'},
+    '.txt': {'text/plain'},
+    '.rst': {'text/plain'},
+}
+
+
+def detect_file_extension(file) -> str:
+    _, ext = os.path.splitext(file.name)
+    return ext.lower()
+
+
+def detect_file_mime_type(file) -> str:
+    current_position = file.tell() if hasattr(file, 'tell') else None
+    sample = file.read(4096)
+    if current_position is not None and hasattr(file, 'seek'):
+        file.seek(current_position)
+    sample = sample or b''
+
+    if magic is not None:
+        try:
+            mime_type = magic.from_buffer(sample, mime=True)
+            return (mime_type or '').lower()
+        except Exception:  # pragma: no cover - defensive around native lib errors
+            logger.warning("python-magic failed to inspect %s; using fallback signature detection", file.name)
+
+    if sample.startswith(b'%PDF-'):
+        return 'application/pdf'
+
+    try:
+        sample.decode('utf-8')
+    except UnicodeDecodeError:
+        return 'application/octet-stream'
+
+    return 'text/plain'
 
 
 def validate_file_type(file) -> str:
@@ -69,8 +122,7 @@ def validate_file_type(file) -> str:
     """
     # os.path.splitext splits "report.final.pdf" → ("report.final", ".pdf")
     # We want the LAST extension only.
-    _, ext = os.path.splitext(file.name)
-    ext = ext.lower()
+    ext = detect_file_extension(file)
 
     if ext not in ALLOWED_EXTENSIONS:
         allowed = ', '.join(ALLOWED_EXTENSIONS.keys())
@@ -79,7 +131,15 @@ def validate_file_type(file) -> str:
             f"Allowed types: {allowed}"
         )
 
-    source_type = ALLOWED_EXTENSIONS[ext]
+    mime_type = detect_file_mime_type(file)
+    allowed_mime_types = EXTENSION_ALLOWED_MIME_TYPES.get(ext, set())
+    if mime_type not in allowed_mime_types or mime_type not in ALLOWED_MIME_TYPES:
+        raise ValidationError(
+            f"Uploaded file content does not match '{ext}'. "
+            f"Detected MIME type: '{mime_type or 'unknown'}'."
+        )
+
+    source_type = ALLOWED_MIME_TYPES[mime_type]
     logger.debug(f"File '{file.name}' validated as {source_type}")
     return source_type
 
@@ -115,3 +175,14 @@ def validate_file_size(file, max_mb: int | None = None) -> None:
         )
 
     logger.debug(f"File '{file.name}' size validated: {file_size_mb:.1f} MB")
+
+
+def get_sanitized_markdown_bytes(file) -> bytes:
+    current_position = file.tell() if hasattr(file, 'tell') else None
+    raw_bytes = file.read()
+    if current_position is not None and hasattr(file, 'seek'):
+        file.seek(current_position)
+
+    raw_text = raw_bytes.decode('utf-8', errors='replace')
+    sanitized_text = sanitize_markdown_content(raw_text)
+    return sanitized_text.encode('utf-8')

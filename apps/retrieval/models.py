@@ -111,6 +111,10 @@ class SearchLog(models.Model):
         null=True,
         help_text="The score of the highest-ranked chunk after cross-encoder reranking."
     )
+    cache_hit = models.BooleanField(
+        default=False,
+        help_text="Whether this search was served from the query-result cache.",
+    )
 
 
     # --- Timestamp ---

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Upload, Download, AlertTriangle, CheckCircle, Trash2, Edit2, Plus, X } from 'lucide-react';
+import { Upload, Download, AlertTriangle, CheckCircle, Trash2, Edit2, Plus, X, Info } from 'lucide-react';
 import { getOrgConfig, uploadOrgConfig, updateOrgConfig, clearOrgConfig } from '../services/api';
 
 export default function OrgSettingsView() {

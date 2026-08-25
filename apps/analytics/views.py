@@ -9,6 +9,8 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
+from apps.accounts.permissions import IsEditorOrAdminRole
+from apps.core.cache_utils import ANALYTICS_CACHE_PREFIXES, get_search_cache_stats
 from apps.retrieval.models import SearchLog
 from apps.analytics.models import Feedback
 from apps.documents.models import Document
@@ -17,8 +19,9 @@ from apps.ingestion.models import Chunk
 logger = logging.getLogger(__name__)
 
 
-@method_decorator(cache_page(60 * 5), name='dispatch')
+@method_decorator(cache_page(60 * 5, key_prefix=ANALYTICS_CACHE_PREFIXES['summary']), name='dispatch')
 class AnalyticsSummaryView(APIView):
+    permission_classes = [IsEditorOrAdminRole]
     """
     GET /api/analytics/summary/
 
@@ -71,6 +74,7 @@ class AnalyticsSummaryView(APIView):
         # Documents and chunks metrics
         total_documents_indexed = Document.objects.filter(status='indexed').count()
         total_chunks = Chunk.objects.count()
+        cache_stats = get_search_cache_stats()
 
         data = {
             "total_searches": total_searches,
@@ -84,14 +88,18 @@ class AnalyticsSummaryView(APIView):
             "helpful_rate_percent": round(helpful_rate_percent, 2),
             "total_documents_indexed": total_documents_indexed,
             "total_chunks": total_chunks,
-            "low_confidence_rate_percent": round(low_confidence_rate_percent, 2)
+            "low_confidence_rate_percent": round(low_confidence_rate_percent, 2),
+            "search_cache_hits": cache_stats['hits'],
+            "search_cache_misses": cache_stats['misses'],
+            "search_cache_hit_rate_percent": cache_stats['hit_rate_percent'],
         }
 
         return Response(data, status=status.HTTP_200_OK)
 
 
-@method_decorator(cache_page(60 * 5), name='dispatch')
+@method_decorator(cache_page(60 * 5, key_prefix=ANALYTICS_CACHE_PREFIXES['search_volume']), name='dispatch')
 class SearchVolumeView(APIView):
+    permission_classes = [IsEditorOrAdminRole]
     """
     GET /api/analytics/search-volume/
 
@@ -135,8 +143,9 @@ class SearchVolumeView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
-@method_decorator(cache_page(60 * 5), name='dispatch')
+@method_decorator(cache_page(60 * 5, key_prefix=ANALYTICS_CACHE_PREFIXES['top_queries']), name='dispatch')
 class TopQueriesView(APIView):
+    permission_classes = [IsEditorOrAdminRole]
     """
     GET /api/analytics/top-queries/
 
@@ -162,8 +171,9 @@ class TopQueriesView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
-@method_decorator(cache_page(60 * 5), name='dispatch')
+@method_decorator(cache_page(60 * 5, key_prefix=ANALYTICS_CACHE_PREFIXES['document_coverage']), name='dispatch')
 class DocumentCoverageView(APIView):
+    permission_classes = [IsEditorOrAdminRole]
     """
     GET /api/analytics/document-coverage/
 
@@ -212,8 +222,9 @@ class DocumentCoverageView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
-@method_decorator(cache_page(60 * 5), name='dispatch')
+@method_decorator(cache_page(60 * 5, key_prefix=ANALYTICS_CACHE_PREFIXES['confidence_trend']), name='dispatch')
 class ConfidenceTrendView(APIView):
+    permission_classes = [IsEditorOrAdminRole]
     """
     GET /api/analytics/confidence-trend/
 

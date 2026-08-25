@@ -83,7 +83,9 @@ from typing import Optional
 
 import numpy as np
 from django.conf import settings
+from django.core.cache import cache
 from sentence_transformers import SentenceTransformer
+from apps.core.cache_utils import EMBEDDING_CACHE_TTL_SECONDS, build_embedding_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +133,7 @@ class EmbeddingGenerator:
             f"EmbeddingGenerator ready: model={self.model.get_sentence_embedding_dimension()}d"
         )
 
-    def generate_embedding(self, text: str) -> list[float]:
+    def generate_embedding(self, text: str, *, use_cache: bool = True) -> list[float]:
         """
         Generate a single embedding vector for one text string.
 
@@ -152,6 +154,12 @@ class EmbeddingGenerator:
             logger.warning("Empty text provided for embedding, returning zero vector")
             return [0.0] * self.dimension
 
+        cache_key = build_embedding_cache_key(text)
+        if use_cache:
+            cached_embedding = cache.get(cache_key)
+            if cached_embedding is not None:
+                return list(cached_embedding)
+
         # model.encode() returns a numpy array of shape (384,)
         # convert_to_numpy=True is the default, but explicit is better.
         # normalize_embeddings=True ensures unit vectors for cosine similarity.
@@ -162,7 +170,10 @@ class EmbeddingGenerator:
         )
 
         # Convert numpy array to Python list (JSON-serializable for Qdrant)
-        return embedding.tolist()
+        embedding_list = embedding.tolist()
+        if use_cache:
+            cache.set(cache_key, embedding_list, timeout=EMBEDDING_CACHE_TTL_SECONDS)
+        return embedding_list
 
     def generate_batch_embeddings(self, texts: list[str]) -> list[list[float]]:
         """

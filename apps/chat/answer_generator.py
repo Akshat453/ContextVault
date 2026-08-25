@@ -124,13 +124,13 @@ class AnswerGenerator:
         circular imports and to defer heavy model loading.
         """
         from apps.retrieval.retrieval_pipeline import RetrievalPipeline
-        from .prompt_builder import PromptBuilder
+        from .code_prompt_builder import CodePromptBuilder
         from .llm_service import LLMService
         from .citation_processor import CitationProcessor
         from .faithfulness_checker import SimpleFaithfulnessChecker
 
         self.retrieval = RetrievalPipeline()
-        self.prompt_builder = PromptBuilder()
+        self.prompt_builder = CodePromptBuilder()
         self.llm = LLMService()
         self.citation_processor = CitationProcessor()
         self.faithfulness_checker = SimpleFaithfulnessChecker()

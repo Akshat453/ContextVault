@@ -1,30 +1,32 @@
 """
 Async organization onboarding orchestration.
-
-This is intentionally thread-based for the current development architecture.
-In production, the same service can move behind Celery without changing the API.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 from pathlib import Path
 
-from django.db import close_old_connections
 from django.utils import timezone
 
 from apps.documents.models import Document
 from apps.ingestion.bulk_importer import run_bulk_import
+from apps.ingestion.connectors.codebase_sync import CodebaseSyncPipeline
 from apps.ingestion.connectors.confluence_connector import ConfluenceConnector
 from apps.ingestion.connectors.github_connector import GitHubConnector
 from apps.ingestion.import_utils import summarize_counts
-from apps.ingestion.models import OnboardingJob
+from apps.ingestion.models import OnboardingJob, GitHubOrgSyncConfig
 
 
 def start_onboarding(job_id: str) -> None:
-    thread = threading.Thread(target=_run_onboarding, args=(job_id,), daemon=True)
-    thread.start()
+    from apps.ingestion.tasks import run_onboarding_job_task
+
+    job = OnboardingJob.objects.get(id=job_id)
+    async_result = run_onboarding_job_task.delay(job_id)
+    job.payload = {
+        **(job.payload or {}),
+        'task_id': async_result.id,
+    }
+    job.save(update_fields=['payload', 'updated_at'])
 
 
 def estimate_completion(job: OnboardingJob) -> str:
@@ -43,7 +45,6 @@ def estimate_completion(job: OnboardingJob) -> str:
 
 
 def _run_onboarding(job_id: str) -> None:
-    close_old_connections()
     job = OnboardingJob.objects.get(id=job_id)
     payload = job.payload or {}
     team = payload.get('team', '')
@@ -65,6 +66,34 @@ def _run_onboarding(job_id: str) -> None:
                 team=team,
             )
             aggregate_results.extend(connector.sync())
+            _update_job_counters(job, aggregate_results)
+
+        github_app = payload.get('github_app') or {}
+        if github_app.get('enabled') and github_app.get('org_name'):
+            config, _ = GitHubOrgSyncConfig.objects.update_or_create(
+                org_name=github_app['org_name'],
+                defaults={
+                    'app_id': str(github_app.get('app_id', '')),
+                    'installation_id': str(github_app.get('installation_id', '')),
+                    'private_key_path': github_app.get('private_key_path', ''),
+                    'webhook_secret': github_app.get('webhook_secret', ''),
+                    'status': GitHubOrgSyncConfig.Status.ACTIVE,
+                },
+            )
+            summary = CodebaseSyncPipeline().sync_organisation(
+                org_name=config.org_name,
+                incremental=not bool(github_app.get('full_sync')),
+            )
+            for repo_summary in summary.get('repo_results', []):
+                aggregate_results.append({
+                    'status': 'imported' if not repo_summary['errors'] else 'failed',
+                    'title': repo_summary['repo_name'],
+                    'detail': (
+                        f"{repo_summary['files_processed']} files, "
+                        f"{repo_summary['chunks_created']} chunks, "
+                        f"{len(repo_summary['errors'])} errors"
+                    ),
+                })
             _update_job_counters(job, aggregate_results)
 
         if payload.get('confluence_space') and payload.get('confluence_url'):
@@ -100,8 +129,6 @@ def _run_onboarding(job_id: str) -> None:
         job.error_message = str(exc)
         job.finished_at = timezone.now()
         job.save(update_fields=['status', 'error_message', 'finished_at', 'updated_at'])
-    finally:
-        close_old_connections()
 
 
 def _update_job_counters(job: OnboardingJob, results: list[dict]) -> None:

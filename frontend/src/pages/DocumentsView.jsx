@@ -10,7 +10,7 @@
  *   - Three-dot menu: hides destructive actions, cleaner cards
  *   - Empty state with illustration: friendly, guides first-time users
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useContext } from 'react';
 import {
   Plus, FileText, File, MoreVertical, Upload, X,
   CheckCircle2, AlertCircle, Trash2, RefreshCw, Eye,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { getDocuments, uploadDocument, deleteDocument } from '../services/api';
 import { useToast } from '../components/Toast';
+import { AuthContext, PendingDocumentsContext } from '../App';
 
 // ─── Category Badge Colors ────────────────────────────────────────────────────
 const CAT_COLORS = {
@@ -49,9 +50,11 @@ function FileIcon({ sourceType }) {
 }
 
 // ─── Three-Dot Menu ───────────────────────────────────────────────────────────
-function CardMenu({ onDelete }) {
+function CardMenu({ onDelete, canDelete }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+
+  if (!canDelete) return null;
 
   // Close on click outside
   useEffect(() => {
@@ -83,7 +86,7 @@ function CardMenu({ onDelete }) {
 }
 
 // ─── Document Card ────────────────────────────────────────────────────────────
-function DocumentCard({ doc, onDelete }) {
+function DocumentCard({ doc, onDelete, canDelete }) {
   const status = STATUS_CONFIG[doc.status] || STATUS_CONFIG.queued;
   const catClass = CAT_COLORS[doc.doc_category] || 'bg-slate-500/15 text-slate-400 border-slate-500/30';
 
@@ -91,7 +94,7 @@ function DocumentCard({ doc, onDelete }) {
     <div className="group bg-slate-900/60 border border-slate-800/60 rounded-2xl p-5 hover:border-slate-700/80 hover:shadow-lg hover:shadow-black/10 transition-all duration-200">
       <div className="flex items-start justify-between mb-3">
         <FileIcon sourceType={doc.source_type} />
-        <CardMenu onDelete={onDelete} />
+        <CardMenu onDelete={onDelete} canDelete={canDelete} />
       </div>
 
       {/* Title */}
@@ -182,8 +185,13 @@ function UploadModal({ open, onClose, onSuccess }) {
       addToast(error, 'error');
     } else {
       setUploadState('success');
-      addToast(`"${data?.title || file.name}" uploaded successfully!`, 'success');
-      setTimeout(() => { onSuccess(); onClose(); setUploadState('idle'); setFile(null); }, 1500);
+      addToast(`"${data?.title || file.name}" uploaded and queued for processing.`, 'success');
+      setTimeout(() => {
+        onSuccess(data);
+        onClose();
+        setUploadState('idle');
+        setFile(null);
+      }, 1200);
     }
   }
 
@@ -340,6 +348,8 @@ function CardSkeleton() {
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function DocumentsView() {
   const { addToast } = useToast();
+  const { user } = useContext(AuthContext);
+  const { addPendingDocument, pendingDocumentIds } = useContext(PendingDocumentsContext);
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -348,8 +358,22 @@ export default function DocumentsView() {
   const [statusFilter, setStatusFilter] = useState('');
   const [teamFilter, setTeamFilter] = useState('');
   const [catFilter, setCatFilter] = useState('');
+  const canUpload = user?.role === 'admin' || user?.role === 'editor';
+  const canDelete = user?.role === 'admin';
 
   useEffect(() => { loadDocs(); }, [statusFilter, teamFilter, catFilter]);
+
+  useEffect(() => {
+    const refreshDocuments = () => loadDocs();
+    window.addEventListener('documents:refresh', refreshDocuments);
+    return () => window.removeEventListener('documents:refresh', refreshDocuments);
+  }, [statusFilter, teamFilter, catFilter]);
+
+  useEffect(() => {
+    if (pendingDocumentIds.length) {
+      loadDocs();
+    }
+  }, [pendingDocumentIds.length]);
 
   async function loadDocs() {
     setLoading(true);
@@ -372,6 +396,16 @@ export default function DocumentsView() {
     loadDocs();
   }
 
+  function handleUploadQueued(uploadResponse) {
+    const documentId = uploadResponse?.document_id;
+    if (!documentId) {
+      loadDocs();
+      return;
+    }
+    addPendingDocument(documentId);
+    loadDocs();
+  }
+
   // Client-side search filter
   const filtered = docs.filter(d =>
     !searchTerm || d.title?.toLowerCase().includes(searchTerm.toLowerCase())
@@ -386,12 +420,14 @@ export default function DocumentsView() {
           <h2 className="text-xl font-semibold text-white">Knowledge Base</h2>
           <p className="text-sm text-slate-500 mt-0.5">{docs.length} document{docs.length !== 1 ? 's' : ''} indexed</p>
         </div>
-        <button
-          onClick={() => setShowUpload(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-xl transition-all shadow-lg shadow-indigo-500/10"
-        >
-          <Plus className="w-4 h-4" /> Upload Document
-        </button>
+        {canUpload && (
+          <button
+            onClick={() => setShowUpload(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-xl transition-all shadow-lg shadow-indigo-500/10"
+          >
+            <Plus className="w-4 h-4" /> Upload Document
+          </button>
+        )}
       </div>
 
       {/* ── Filter Bar ── */}
@@ -444,7 +480,7 @@ export default function DocumentsView() {
       {!loading && filtered.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map(doc => (
-            <DocumentCard key={doc.id} doc={doc} onDelete={() => handleDelete(doc.id, doc.title)} />
+            <DocumentCard key={doc.id} doc={doc} canDelete={canDelete} onDelete={() => handleDelete(doc.id, doc.title)} />
           ))}
         </div>
       )}
@@ -464,7 +500,7 @@ export default function DocumentsView() {
               : 'Upload your first document to get started.'
             }
           </p>
-          {!searchTerm && (
+          {!searchTerm && canUpload && (
             <button
               onClick={() => setShowUpload(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-xl transition-all"
@@ -476,7 +512,7 @@ export default function DocumentsView() {
       )}
 
       {/* ── Upload Modal ── */}
-      <UploadModal open={showUpload} onClose={() => setShowUpload(false)} onSuccess={loadDocs} />
+      {canUpload && <UploadModal open={showUpload} onClose={() => setShowUpload(false)} onSuccess={handleUploadQueued} />}
     </div>
   );
 }

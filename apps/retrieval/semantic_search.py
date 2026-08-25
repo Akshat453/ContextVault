@@ -62,6 +62,7 @@ import logging
 from django.conf import settings
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
+from apps.ingestion.github_metadata import extract_github_result_fields
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ class SemanticSearchEngine:
         self.client = QdrantClient(
             host=getattr(settings, 'QDRANT_HOST', 'localhost'),
             port=getattr(settings, 'QDRANT_PORT', 6333),
+            api_key=getattr(settings, 'QDRANT_API_KEY', '') or None,
         )
         self.collection_name = getattr(
             settings, 'QDRANT_COLLECTION_NAME', 'engineering_docs'
@@ -119,9 +121,11 @@ class SemanticSearchEngine:
             return None
 
         conditions = []
+        excluded_source_type = None
+        excluded_file_type = None
 
         # Map our simple filter keys to Qdrant FieldCondition objects
-        for key in ('team_owner', 'doc_category', 'source_type'):
+        for key in ('team_owner', 'doc_category', 'source_type', 'file_type'):
             if key in filters and filters[key]:
                 conditions.append(
                     qdrant_models.FieldCondition(
@@ -129,13 +133,35 @@ class SemanticSearchEngine:
                         match=qdrant_models.MatchValue(value=filters[key]),
                     )
                 )
+        if filters.get('exclude_source_type'):
+            excluded_source_type = filters['exclude_source_type']
+        if filters.get('exclude_file_type'):
+            excluded_file_type = filters['exclude_file_type']
 
-        if not conditions:
+        if not conditions and not excluded_source_type and not excluded_file_type:
             return None
 
         # "must" = AND logic. All conditions must match.
         # For OR logic, you'd use "should" instead.
-        return qdrant_models.Filter(must=conditions)
+        filter_kwargs = {'must': conditions}
+        must_not = []
+        if excluded_source_type:
+            must_not.append(
+                qdrant_models.FieldCondition(
+                    key='source_type',
+                    match=qdrant_models.MatchValue(value=excluded_source_type),
+                )
+            )
+        if excluded_file_type:
+            must_not.append(
+                qdrant_models.FieldCondition(
+                    key='file_type',
+                    match=qdrant_models.MatchValue(value=excluded_file_type),
+                )
+            )
+        if must_not:
+            filter_kwargs['must_not'] = must_not
+        return qdrant_models.Filter(**filter_kwargs)
 
     def search(
         self,
@@ -235,8 +261,8 @@ class SemanticSearchEngine:
         for hit in search_results:
             payload = hit.payload or {}
             pg_chunk = chunk_map.get(hit.id)
-
-            results.append({
+            metadata = payload.get('metadata') or (pg_chunk.metadata if pg_chunk else {}) or {}
+            result = {
                 'chunk_id': str(pg_chunk.id) if pg_chunk else None,
                 'chunk_text': payload.get('chunk_text', ''),
                 'document_id': payload.get('document_id', ''),
@@ -250,7 +276,31 @@ class SemanticSearchEngine:
                 'page_primary': payload.get('page_primary'),
                 'page_numbers': payload.get('page_numbers', []),
                 'section_heading': payload.get('section_heading'),
-            })
+                'metadata': metadata,
+                'code_type': metadata.get('code_type'),
+                'language': metadata.get('language'),
+                'function_name': metadata.get('function_name', ''),
+            }
+            result.update(
+                extract_github_result_fields(
+                    source_type=result['source_type'],
+                    document_title=result['document_title'],
+                    metadata={
+                        **metadata,
+                        'repo_name': payload.get('repo_name') or metadata.get('repo_name'),
+                        'branch': payload.get('branch') or metadata.get('branch'),
+                        'file_path': payload.get('file_path') or metadata.get('file_path'),
+                        'file_name': payload.get('file_name') or metadata.get('file_name'),
+                        'file_extension': payload.get('file_extension') or metadata.get('file_extension'),
+                        'file_type': payload.get('file_type') or metadata.get('file_type'),
+                        'github_url': payload.get('github_url') or metadata.get('github_url'),
+                        'start_line': payload.get('start_line', metadata.get('start_line')),
+                        'end_line': payload.get('end_line', metadata.get('end_line')),
+                    },
+                    source_url=(pg_chunk.document.source_url if pg_chunk else payload.get('github_url')),
+                )
+            )
+            results.append(result)
 
         logger.info(
             f"Semantic search complete: {len(results)} results, "

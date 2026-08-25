@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "KnowledgeSearch — Internal AI Assistant",
+  "version": "0.1.0",
+  "description": "Search your company knowledge base from any webpage using a popup or in-page drawer.",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "storage",
+    "scripting",
+    "commands",
+    "identity",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "action": {
+    "default_title": "KnowledgeSearch",
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "background/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["drawer/drawer.css", "assets/icons/*", "content/selection.js"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "commands": {
+    "toggle-side-drawer": {
+      "description": "Open the KnowledgeSearch drawer",
+      "suggested_key": {
+        "default": "Alt+K",
+        "mac": "Alt+K"
+      }
+    },
+    "search-current-selection": {
+      "description": "Search the latest selected text",
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      }
+    }
+  },
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
+  }
+}

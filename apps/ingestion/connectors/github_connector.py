@@ -33,6 +33,7 @@ from __future__ import annotations
 import ast
 import io
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -42,6 +43,14 @@ from pathlib import Path
 from django.utils.dateparse import parse_datetime
 
 from apps.documents.models import Document
+from apps.ingestion.github_metadata import (
+    CONFIG_NAMES,
+    CONFIG_SUFFIXES,
+    MARKDOWN_SUFFIXES,
+    README_NAMES,
+    build_github_metadata,
+    infer_github_file_type,
+)
 from apps.ingestion.import_utils import (
     ImportResult,
     compute_identifier_checksum,
@@ -55,8 +64,9 @@ logger = logging.getLogger(__name__)
 
 
 class GitHubConnector:
-    MARKDOWN_SUFFIXES = {'.md', '.markdown', '.mdown', '.rst'}
-    CODE_SUFFIXES = {'.py', '.js', '.ts', '.java'}
+    CODE_SUFFIXES = {'.py', '.js', '.jsx', '.ts', '.tsx'}
+    MAX_FILE_BYTES = 500 * 1024
+    SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', '__pycache__'}
 
     def __init__(
         self,
@@ -71,6 +81,7 @@ class GitHubConnector:
         self.branch = branch
         self.team = team
         self.category = category
+        self.repo_name = self._extract_repo_name(repo_url)
 
     def sync(self) -> list[dict]:
         results: list[dict] = []
@@ -136,17 +147,12 @@ class GitHubConnector:
         for file_path in repo_path.rglob('*'):
             if not file_path.is_file():
                 continue
-            if '.git' in file_path.parts:
+            if any(part in self.SKIP_DIRS for part in file_path.parts):
                 continue
-            suffix = file_path.suffix.lower()
             relative = file_path.relative_to(repo_path)
-            if suffix in self.MARKDOWN_SUFFIXES:
-                yield file_path
+            if file_path.stat().st_size > self.MAX_FILE_BYTES:
                 continue
-            if suffix in self.CODE_SUFFIXES:
-                yield file_path
-                continue
-            if relative.name.lower() == 'readme.md':
+            if self._classify_file(str(relative)):
                 yield file_path
 
     def _git_metadata(self, repo_path: Path, relative_path: str) -> dict:
@@ -170,68 +176,68 @@ class GitHubConnector:
         }
 
     def _prepare_file(self, file_path: Path, relative_path: str, metadata: dict) -> dict:
-        suffix = file_path.suffix.lower()
         source_url = self._build_blob_url(relative_path)
-
-        if suffix in self.CODE_SUFFIXES:
-            extracted_text = self._extract_code_comments(file_path, relative_path)
-            stored_file_path = persist_text_content(
-                extracted_text,
-                filename=f"{relative_path.replace('/', '_')}.md",
-                subdirectory='github',
-            )
-            doc_category = Document.DocCategory.WIKI
-            content_note = (
-                "Only comments and docstrings were indexed because raw source code "
-                "embeddings are dominated by syntax, imports, and boilerplate, which "
-                "hurts semantic retrieval for knowledge-base questions."
-            )
-            metadata_payload = {
+        file_type = self._classify_file(relative_path)
+        raw_text = file_path.read_text(encoding='utf-8', errors='replace')
+        stored_file_path = persist_text_content(
+            raw_text,
+            filename=relative_path.replace('/', '_') or file_path.name,
+            subdirectory='github',
+        )
+        file_name = Path(relative_path).name
+        file_extension = Path(relative_path).suffix.lower()
+        metadata_payload = build_github_metadata(
+            repo_name=self.repo_name,
+            branch=self.branch,
+            file_path=relative_path,
+            file_type=file_type,
+            github_url=source_url,
+            extra={
                 'repo_url': self.repo_url,
-                'branch': self.branch,
-                'file_path': relative_path,
+                'file_name': file_name,
+                'file_extension': file_extension,
                 'last_modified_by': metadata['last_modified_by'],
                 'commit_sha': metadata['commit_sha'],
-                'content_strategy': 'comments_only',
-                'content_strategy_reason': content_note,
-            }
-            return {
-                'title': relative_path,
-                'stored_file_path': stored_file_path,
-                'doc_category': doc_category,
-                'metadata': metadata_payload,
-                'source_url': source_url,
-            }
-
-        stored_file_path = persist_text_content(
-            file_path.read_text(encoding='utf-8', errors='replace'),
-            filename=relative_path.replace('/', '_'),
-            subdirectory='github',
+                'line_count': len(raw_text.splitlines()) or 1,
+                'content_strategy': 'semantic_file_chunking',
+            },
         )
         return {
             'title': relative_path,
             'stored_file_path': stored_file_path,
             'doc_category': self._infer_github_category(relative_path),
-            'metadata': {
-                'repo_url': self.repo_url,
-                'branch': self.branch,
-                'file_path': relative_path,
-                'last_modified_by': metadata['last_modified_by'],
-                'commit_sha': metadata['commit_sha'],
-                'content_strategy': 'full_document',
-            },
+            'metadata': metadata_payload,
             'source_url': source_url,
         }
 
     def _infer_github_category(self, relative_path: str) -> str:
         name = Path(relative_path).name.lower()
-        if name == 'readme.md':
+        if name in README_NAMES:
             return Document.DocCategory.README
         return self.category
+
+    def _classify_file(self, relative_path: str) -> str | None:
+        path = relative_path.replace(os.sep, '/')
+        name = Path(path).name.lower()
+        suffix = Path(path).suffix.lower()
+        if name in README_NAMES:
+            return 'readme'
+        if suffix in MARKDOWN_SUFFIXES:
+            return 'markdown'
+        if suffix in self.CODE_SUFFIXES:
+            return 'code'
+        if name in CONFIG_NAMES or suffix in CONFIG_SUFFIXES:
+            return 'config'
+        return None
 
     def _build_blob_url(self, relative_path: str) -> str:
         clean_url = self.repo_url.removesuffix('.git')
         return f"{clean_url}/blob/{self.branch}/{relative_path}"
+
+    @staticmethod
+    def _extract_repo_name(repo_url: str) -> str:
+        clean = repo_url.removesuffix('.git').rstrip('/')
+        return clean.rsplit('/', 1)[-1] if '/' in clean else clean
 
     def _extract_code_comments(self, file_path: Path, relative_path: str) -> str:
         raw_text = file_path.read_text(encoding='utf-8', errors='replace')

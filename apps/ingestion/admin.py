@@ -2,7 +2,7 @@
 Chunk Admin — Register Chunk model in Django admin panel.
 """
 from django.contrib import admin
-from .models import Chunk, OnboardingJob
+from .models import Chunk, OnboardingJob, GitHubOrgSyncConfig, CodebaseSyncLog
 
 
 @admin.register(Chunk)
@@ -34,6 +34,7 @@ class ChunkAdmin(admin.ModelAdmin):
         'id',
         'qdrant_point_id',    # Set by embedding pipeline
         'created_at',
+        'metadata',
     ]
 
     # --- Custom display methods ---
@@ -74,3 +75,27 @@ class OnboardingJobAdmin(admin.ModelAdmin):
     list_filter = ['status', 'created_at']
     search_fields = ['org_name']
     readonly_fields = ['id', 'created_at', 'updated_at', 'started_at', 'finished_at']
+
+
+@admin.register(GitHubOrgSyncConfig)
+class GitHubOrgSyncConfigAdmin(admin.ModelAdmin):
+    list_display = ['org_name', 'app_id', 'installation_id', 'status', 'updated_at']
+    list_filter = ['status', 'updated_at']
+    search_fields = ['org_name', 'app_id', 'installation_id']
+    readonly_fields = ['id', 'created_at', 'updated_at']
+
+
+@admin.register(CodebaseSyncLog)
+class CodebaseSyncLogAdmin(admin.ModelAdmin):
+    list_display = [
+        'org_name',
+        'repo_name',
+        'branch',
+        'status',
+        'total_files_indexed',
+        'total_chunks_indexed',
+        'last_sync_at',
+    ]
+    list_filter = ['status', 'branch', 'last_sync_at']
+    search_fields = ['org_name', 'repo_name', 'branch']
+    readonly_fields = ['id', 'created_at', 'updated_at']

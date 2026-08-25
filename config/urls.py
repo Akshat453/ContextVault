@@ -14,6 +14,8 @@ urlpatterns = [
     path('admin/', admin.site.urls),
 
     # API routes — each app registers its own URLs
+    path('api/auth/', include('apps.accounts.auth_urls')),
+    path('api/users/', include('apps.accounts.user_urls')),
     path('api/', include('apps.core.urls')),           # /api/health/
     path('api/documents/', include('apps.documents.urls')),  # /api/documents/
     path('api/ingestion/', include('apps.ingestion.urls')),  # /api/ingestion/

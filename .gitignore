@@ -26,6 +26,7 @@ staticfiles/
 # Python Build Files
 build/
 dist/
+extension-dist/
 *.egg-info/
 
 # IDEs

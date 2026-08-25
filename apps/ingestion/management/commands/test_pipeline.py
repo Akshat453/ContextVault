@@ -183,7 +183,11 @@ Share the postmortem in the #engineering-all Slack channel.
 
         from qdrant_client import QdrantClient
         from django.conf import settings
-        client = QdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT)
+        client = QdrantClient(
+            host=settings.QDRANT_HOST,
+            port=settings.QDRANT_PORT,
+            api_key=getattr(settings, 'QDRANT_API_KEY', '') or None,
+        )
         search_results = client.search(
             collection_name=settings.QDRANT_COLLECTION_NAME,
             query_vector=query_vector,

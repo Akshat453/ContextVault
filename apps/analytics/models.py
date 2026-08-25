@@ -19,6 +19,8 @@ Relationships:
   SearchLog --< Feedback (OneToOne: each search gets at most one rating)
 """
 import uuid
+
+from django.conf import settings
 from django.db import models
 
 
@@ -95,3 +97,39 @@ class Feedback(models.Model):
         icon = '👍' if self.rating == self.Rating.HELPFUL else '👎'
         query_preview = str(self.search_log.query_text)[:50]
         return f"{icon} {self.get_rating_display()} — {query_preview}"
+
+
+class UserSearchQuota(models.Model):
+    """
+    Tracks per-user daily search usage for authenticated requests.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='search_quotas',
+    )
+    session_id = models.CharField(max_length=128, blank=True, default='')
+    quota_date = models.DateField(db_index=True)
+    search_count = models.PositiveIntegerField(default=0)
+    reset_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'user_search_quotas'
+        ordering = ['-quota_date', '-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'quota_date'],
+                condition=models.Q(user__isnull=False),
+                name='uniq_user_search_quota_per_day',
+            )
+        ]
+
+    def __str__(self):
+        owner = self.user_id or self.session_id or 'anonymous'
+        return f"{owner} — {self.quota_date} ({self.search_count} searches)"

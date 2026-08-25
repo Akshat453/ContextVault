@@ -45,6 +45,8 @@ import logging
 import re
 from collections import OrderedDict
 
+from apps.ingestion.github_metadata import extract_github_result_fields
+
 logger = logging.getLogger(__name__)
 
 
@@ -129,14 +131,15 @@ class CitationProcessor:
                 section_heading = chunk.get('section_heading')
                 doc_id = chunk.get('document_id', '')
                 chunk_id = chunk.get('chunk_id') or chunk.get('id')
+                source_type = chunk.get('source_type', '')
 
                 viewer_url = None
-                if page_primary:
+                if source_type == 'pdf' and page_primary:
                     viewer_url = f"/documents/{doc_id}?page={page_primary}&highlight={chunk_id or ''}"
-                elif section_heading:
+                elif source_type == 'pdf' and section_heading:
                     viewer_url = f"/documents/{doc_id}?section={section_heading}&highlight={chunk_id or ''}"
 
-                citations[num_str] = {
+                citation = {
                     'document_title': chunk.get('document_title', 'Unknown'),
                     'team_owner': chunk.get('team_owner', 'Unknown'),
                     'doc_category': chunk.get('doc_category', 'Unknown'),
@@ -150,9 +153,32 @@ class CitationProcessor:
                     'page_primary': page_primary,
                     'page_numbers': page_numbers,
                     'section_heading': section_heading,
-                    'source_type': chunk.get('source_type', ''),
+                    'source_type': source_type,
                     'viewer_url': viewer_url,
+                    'code_type': chunk.get('code_type') or chunk.get('metadata', {}).get('code_type'),
+                    'language': chunk.get('language') or chunk.get('metadata', {}).get('language'),
+                    'function_name': chunk.get('function_name') or chunk.get('metadata', {}).get('function_name'),
+                    'chunk_preview': preview,
                 }
+                citation.update(
+                    extract_github_result_fields(
+                        source_type=source_type,
+                        document_title=citation['document_title'],
+                        metadata=chunk.get('metadata') or {
+                            'repo_name': chunk.get('repo_name'),
+                            'branch': chunk.get('branch'),
+                            'file_path': chunk.get('file_path'),
+                            'file_name': chunk.get('file_name'),
+                            'file_extension': chunk.get('file_extension'),
+                            'file_type': chunk.get('file_type'),
+                            'github_url': chunk.get('github_url'),
+                            'start_line': chunk.get('start_line'),
+                            'end_line': chunk.get('end_line'),
+                        },
+                        source_url=chunk.get('github_url'),
+                    )
+                )
+                citations[num_str] = citation
 
         # -----------------------------------------------------------------
         # STEP 3: Build unique sources list (deduplicated by document_id)
@@ -168,6 +194,11 @@ class CitationProcessor:
                     'document_id': doc_id,
                     'team_owner': citation['team_owner'],
                     'doc_category': citation['doc_category'],
+                    'source_type': citation.get('source_type', ''),
+                    'repo_name': citation.get('repo_name'),
+                    'file_path': citation.get('file_path'),
+                    'file_type': citation.get('file_type'),
+                    'github_url': citation.get('github_url'),
                 }
 
         sources = list(seen_docs.values())

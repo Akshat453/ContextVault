@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "npm run dev --prefix frontend",
     "build": "npm run build --prefix frontend",
-    "install": "npm install --prefix frontend"
+    "build:extension": "npm run build --prefix extension",
+    "install": "npm install --prefix frontend && npm install --prefix extension"
   }
 }

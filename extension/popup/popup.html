@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KnowledgeSearch</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <div>
+          <p class="eyebrow">KnowledgeSearch</p>
+          <h1>Internal AI Assistant</h1>
+        </div>
+        <button class="ghost-button" id="auth-button">Sign In</button>
+      </header>
+
+      <nav class="tab-row">
+        <button class="tab-button active" data-tab="search">Search</button>
+        <button class="tab-button" data-tab="recent">Recent</button>
+        <button class="tab-button" data-tab="settings">Settings</button>
+      </nav>
+
+      <section class="tab-panel active" id="tab-search">
+        <form id="search-form" class="search-form">
+          <textarea id="query-input" rows="3" placeholder="Ask a question or use selected page text..."></textarea>
+          <div class="search-actions">
+            <button class="primary-button" type="submit">Search</button>
+            <button class="secondary-button" type="button" id="open-drawer-button">Open Drawer</button>
+          </div>
+        </form>
+        <div class="status-row">
+          <span id="auth-status"></span>
+          <span id="search-status"></span>
+        </div>
+        <div id="search-result" class="result-area">
+          <div class="empty-state">Run a search from the popup or highlight text on a page.</div>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="tab-recent">
+        <div class="panel-header">
+          <h2>Recent Searches</h2>
+          <button class="ghost-link" id="clear-recent-button">Clear</button>
+        </div>
+        <div id="recent-list" class="list-area"></div>
+      </section>
+
+      <section class="tab-panel" id="tab-settings">
+        <div class="settings-grid">
+          <label>
+            <span>Backend URL</span>
+            <input id="backend-url" type="url" placeholder="https://knowledge.company.com" />
+          </label>
+          <label>
+            <span>OIDC Discovery URL</span>
+            <input id="auth-discovery-url" type="url" placeholder="https://idp.company.com/.well-known/openid-configuration" />
+          </label>
+          <label>
+            <span>OIDC Client ID</span>
+            <input id="auth-client-id" type="text" placeholder="chrome-extension-client" />
+          </label>
+          <label>
+            <span>OIDC Audience</span>
+            <input id="auth-audience" type="text" placeholder="optional-api-audience" />
+          </label>
+          <label>
+            <span>OIDC Scopes</span>
+            <input id="auth-scopes" type="text" placeholder="openid profile email offline_access" />
+          </label>
+          <label>
+            <span>Profile Endpoint</span>
+            <input id="profile-path" type="text" placeholder="/api/auth/me/" />
+          </label>
+          <label>
+            <span>Default Team Filter</span>
+            <input id="default-team" type="text" placeholder="Platform" />
+          </label>
+          <label>
+            <span>Default Category Filter</span>
+            <input id="default-category" type="text" placeholder="runbook" />
+          </label>
+          <label>
+            <span>Active Organization ID</span>
+            <input id="active-org-id" type="text" placeholder="org_123" />
+          </label>
+          <label>
+            <span>Preferred Organization Label</span>
+            <input id="active-org-label" type="text" placeholder="Acme Engineering" />
+          </label>
+        </div>
+        <div class="settings-actions">
+          <button class="primary-button" id="save-settings-button" type="button">Save Settings</button>
+          <button class="secondary-button" id="test-connection-button" type="button">Test Connection</button>
+        </div>
+        <div id="connection-status" class="connection-status"></div>
+      </section>
+    </main>
+    <script type="module" src="./popup.js"></script>
+  </body>
+  </html>

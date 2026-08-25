@@ -5,8 +5,11 @@
 # --- Core Django Stack ---
 Django==5.1.4                    # Web framework - project backbone
 djangorestframework==3.15.2      # REST API toolkit for building endpoints
+djangorestframework-simplejwt==5.4.0  # JWT auth and token blacklisting
 django-cors-headers==4.6.0       # CORS support for React frontend communication
 django-filter==24.3              # Filtering support for DRF querysets
+django-redis==5.4.0              # Redis-backed cache backend for Django
+django-ratelimit==4.1.0          # IP-based rate limiting decorators
 python-decouple==3.8             # Read environment variables from .env file
 gunicorn==23.0.0                 # Production WSGI server
 
@@ -39,8 +42,7 @@ markdown==3.7                    # Parse Markdown documents
 easyocr==1.7.2                   # OCR for scanned documents and images
 
 # --- Task Queue (for async document processing) ---
-celery==5.4.0                    # Distributed task queue for background jobs
-redis==5.2.1                     # Redis client - Celery message broker
+celery[redis]==5.4.0             # Distributed task queue with Redis broker/backend support
 
 # --- Utilities ---
 requests==2.32.3                 # HTTP requests (health checks, API calls)
@@ -49,6 +51,9 @@ Pillow==11.1.0                   # Image processing (PDF image extraction → RG
 tqdm==4.67.1                     # Progress bars for batch processing
 python-magic==0.4.27             # File type detection for uploads
 PyYAML==6.0.2                    # YAML loader for organization context files
+PyJWT==2.10.1                    # GitHub App JWT signing
+PyGithub==2.5.0                  # GitHub API client
+APScheduler==3.10.4              # Scheduler for recurring incremental sync jobs
 
 # --- Development & Testing ---
 pytest==8.3.4                    # Testing framework

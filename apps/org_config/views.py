@@ -3,10 +3,14 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from django.conf import settings
+from apps.accounts.permissions import IsAdminOrgConfigAccess
 from .models import OrgConfig
 from apps.core.org_config import load_org_config
 
+
 class OrgConfigView(APIView):
+    permission_classes = [IsAdminOrgConfigAccess]
+
     def get(self, request):
         config = OrgConfig.objects.filter(is_active=True).first()
         if not config:
@@ -21,7 +25,10 @@ class OrgConfigView(APIView):
         OrgConfig.objects.filter(is_active=True).update(is_active=False)
         return Response({"message": "Org config cleared"})
 
+
 class OrgConfigUploadView(APIView):
+    permission_classes = [IsAdminOrgConfigAccess]
+
     def post(self, request):
         # We accept both YAML file (for human upload from UI) 
         # and JSON body (for programmatic inline edits from the settings page).

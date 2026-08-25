@@ -139,6 +139,12 @@ class Chunk(models.Model):
         help_text="Character end index in the full document text"
     )
 
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Extra chunk metadata such as code symbol details, file paths, or connector-specific attributes."
+    )
+
     # --- Full-Text Search Vector (for BM25) ---
     search_vector = SearchVectorField(
         null=True,
@@ -213,6 +219,129 @@ class OnboardingJob(models.Model):
         ordering = ['-created_at']
         verbose_name = 'Onboarding Job'
         verbose_name_plural = 'Onboarding Jobs'
+
+    def __str__(self):
+        return f"{self.org_name} ({self.status})"
+
+
+class GitHubOrgSyncConfig(models.Model):
+    """
+    Stores GitHub App organization sync settings separately from org prompt config.
+    """
+
+    class Status(models.TextChoices):
+        ACTIVE = 'active', 'Active'
+        DISABLED = 'disabled', 'Disabled'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org_name = models.CharField(max_length=255, db_index=True)
+    app_id = models.CharField(max_length=100)
+    installation_id = models.CharField(max_length=100)
+    private_key_path = models.CharField(max_length=1000)
+    webhook_secret = models.CharField(max_length=255, blank=True, default='')
+    repo_allowlist = models.JSONField(default=list, blank=True)
+    repo_denylist = models.JSONField(default=list, blank=True)
+    default_branch = models.CharField(max_length=255, default='main')
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE,
+        db_index=True,
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'github_org_sync_configs'
+        ordering = ['org_name', '-created_at']
+        verbose_name = 'GitHub Org Sync Config'
+        verbose_name_plural = 'GitHub Org Sync Configs'
+
+    def __str__(self):
+        return f"{self.org_name} ({self.status})"
+
+
+class CodebaseSyncLog(models.Model):
+    """
+    Tracks repository-level GitHub codebase sync runs for incremental indexing.
+    """
+
+    class Status(models.TextChoices):
+        SUCCESS = 'success', 'Success'
+        PARTIAL = 'partial', 'Partial'
+        FAILED = 'failed', 'Failed'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org_name = models.CharField(max_length=255, db_index=True)
+    repo_name = models.CharField(max_length=255, db_index=True)
+    branch = models.CharField(max_length=255, default='main')
+    last_sync_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    total_files_indexed = models.PositiveIntegerField(default=0)
+    total_chunks_indexed = models.PositiveIntegerField(default=0)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.SUCCESS,
+        db_index=True,
+    )
+    error_log = models.JSONField(default=list, blank=True)
+    deleted_files = models.JSONField(default=list, blank=True)
+    summary = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'codebase_sync_logs'
+        ordering = ['-updated_at']
+        verbose_name = 'Codebase Sync Log'
+        verbose_name_plural = 'Codebase Sync Logs'
+        unique_together = ['org_name', 'repo_name', 'branch']
+
+    def __str__(self):
+        return f"{self.org_name}/{self.repo_name}@{self.branch} ({self.status})"
+
+
+class CodebaseSyncRun(models.Model):
+    """
+    Tracks an organisation-wide codebase sync request initiated via the API.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = 'queued', 'Queued'
+        IN_PROGRESS = 'in_progress', 'In Progress'
+        SUCCESS = 'success', 'Success'
+        PARTIAL = 'partial', 'Partial'
+        FAILED = 'failed', 'Failed'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    task_id = models.CharField(max_length=255, unique=True, blank=True, null=True, db_index=True)
+    org_name = models.CharField(max_length=255, db_index=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.QUEUED,
+        db_index=True,
+    )
+    incremental = models.BooleanField(default=True)
+    progress_current = models.PositiveIntegerField(default=0)
+    progress_total = models.PositiveIntegerField(default=0)
+    repos_synced = models.PositiveIntegerField(default=0)
+    files_processed = models.PositiveIntegerField(default=0)
+    chunks_created = models.PositiveIntegerField(default=0)
+    chunks_deleted = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True, default='')
+    summary = models.JSONField(default=dict, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'codebase_sync_runs'
+        ordering = ['-created_at']
+        verbose_name = 'Codebase Sync Run'
+        verbose_name_plural = 'Codebase Sync Runs'
 
     def __str__(self):
         return f"{self.org_name} ({self.status})"

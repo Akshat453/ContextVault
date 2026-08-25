@@ -53,6 +53,8 @@ import traceback
 import uuid as uuid_lib
 
 from django.utils import timezone
+from apps.core.cache_utils import invalidate_document_query_caches
+from apps.ingestion.github_metadata import extract_github_result_fields
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +153,7 @@ class IngestionPipeline:
             extraction_result = load_document(
                 file_path=document.file_path,
                 source_type=document.source_type,
+                document_metadata=document.metadata or {},
             )
             extracted_text = extraction_result['text']
 
@@ -218,7 +221,16 @@ class IngestionPipeline:
                     'section_heading': chunk.get('section_heading'),
                     'char_start': chunk.get('char_start_in_doc'),
                     'char_end': chunk.get('char_end_in_doc'),
+                    'metadata': chunk.get('metadata', {}),
                 })
+                chunks_with_embeddings[-1].update(
+                    extract_github_result_fields(
+                        source_type=document.source_type,
+                        document_title=document.title,
+                        metadata=chunk.get('metadata', {}),
+                        source_url=document.source_url,
+                    )
+                )
 
             # First, delete any existing chunks for this document
             # (handles re-indexing case)
@@ -258,6 +270,7 @@ class IngestionPipeline:
                     section_heading=chunk.get('section_heading'),
                     char_start=chunk.get('char_start_in_doc'),
                     char_end=chunk.get('char_end_in_doc'),
+                    metadata=chunk.get('metadata', {}),
                 )
                 for chunk in chunks
             ]
@@ -300,11 +313,13 @@ class IngestionPipeline:
                     'updated_at',
                 ]
             )
+            invalidated_cache_keys = invalidate_document_query_caches(str(document.id))
 
             processing_time_ms = int((time.time() - start_time) * 1000)
             logger.info(
                 f"Step 8: Document '{document.title}' indexed successfully — "
-                f"{len(chunks)} chunks, {processing_time_ms}ms"
+                f"{len(chunks)} chunks, {processing_time_ms}ms, "
+                f"invalidated_query_caches={invalidated_cache_keys}"
             )
 
             return {

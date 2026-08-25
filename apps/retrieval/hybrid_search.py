@@ -75,7 +75,9 @@ could adjust them based on query type detection later.
 """
 
 import logging
-from collections import defaultdict
+
+from .code_search import CodeSearchEngine
+from .query_classifier import classify_query
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +104,7 @@ class HybridSearchEngine:
 
         self.semantic_engine = SemanticSearchEngine()
         self.bm25_engine = BM25SearchEngine()
+        self.code_engine = CodeSearchEngine()
         logger.info("HybridSearchEngine initialized (semantic + BM25)")
 
     @staticmethod
@@ -187,6 +190,14 @@ class HybridSearchEngine:
             f"(semantic={semantic_weight}, bm25={bm25_weight})"
         )
 
+        query_classification = classify_query(query)
+        effective_filters = dict(filters or {})
+        if query_classification['type'] == 'code':
+            effective_filters.setdefault('source_type', 'github')
+            effective_filters.setdefault('file_type', 'code')
+        elif query_classification['type'] == 'docs':
+            effective_filters.pop('file_type', None)
+
         # =================================================================
         # STEP 1 & 2: Run both searches
         # =================================================================
@@ -194,15 +205,24 @@ class HybridSearchEngine:
         # but for simplicity we run them sequentially. The total time is
         # ~50ms (semantic) + ~20ms (BM25) = ~70ms, which is fast enough.
         semantic_results = self.semantic_engine.search(
-            query=query, top_k=top_k, filters=filters,
+            query=query, top_k=top_k, filters=effective_filters,
         )
         bm25_results = self.bm25_engine.search(
-            query=query, top_k=top_k, filters=filters,
+            query=query, top_k=top_k, filters=effective_filters,
         )
+        code_results = []
+        if query_classification['type'] in {'code', 'mixed'}:
+            code_results.extend(self.code_engine.structure_search(query, top_k=top_k))
+            code_results.extend(self.code_engine.file_search(query, top_k=top_k))
+            for hint in query_classification['code_hints']:
+                if hint.startswith('symbol detected: '):
+                    symbol = hint.split(': ', 1)[1]
+                    code_results.extend(self.code_engine.definition_search(symbol, top_k=top_k))
 
         logger.info(
             f"Semantic: {len(semantic_results)} results, "
-            f"BM25: {len(bm25_results)} results"
+            f"BM25: {len(bm25_results)} results, "
+            f"Code: {len(code_results)} results"
         )
 
         # =================================================================
@@ -229,6 +249,19 @@ class HybridSearchEngine:
                 all_chunks[pid]['bm25_score'] = r.get('bm25_score', 0)
                 all_chunks[pid]['semantic_score'] = 0.0
 
+        for r in code_results:
+            pid = r['qdrant_point_id']
+            if pid in all_chunks:
+                all_chunks[pid]['code_search_score'] = max(
+                    all_chunks[pid].get('code_search_score', 0.0),
+                    r.get('code_search_score', 0.0),
+                )
+            else:
+                all_chunks[pid] = r.copy()
+                all_chunks[pid]['semantic_score'] = 0.0
+                all_chunks[pid]['bm25_score'] = 0.0
+                all_chunks[pid]['code_search_score'] = r.get('code_search_score', 0.0)
+
         if not all_chunks:
             logger.info("Hybrid search: no results from either engine")
             return []
@@ -242,9 +275,13 @@ class HybridSearchEngine:
         bm25_scores = {
             pid: c['bm25_score'] for pid, c in all_chunks.items()
         }
+        code_scores = {
+            pid: c.get('code_search_score', 0.0) for pid, c in all_chunks.items()
+        }
 
         norm_semantic = self._normalize_scores(semantic_scores)
         norm_bm25 = self._normalize_scores(bm25_scores)
+        norm_code = self._normalize_scores(code_scores)
 
         # =================================================================
         # STEP 6: Compute weighted hybrid score
@@ -252,11 +289,19 @@ class HybridSearchEngine:
         for pid, chunk in all_chunks.items():
             sem_norm = norm_semantic.get(pid, 0.0)
             bm25_norm = norm_bm25.get(pid, 0.0)
+            code_norm = norm_code.get(pid, 0.0)
             hybrid = (semantic_weight * sem_norm) + (bm25_weight * bm25_norm)
+            if query_classification['type'] == 'code':
+                hybrid += 0.35 * code_norm
+            elif query_classification['type'] == 'mixed':
+                hybrid += 0.15 * code_norm
 
             chunk['semantic_score_norm'] = round(sem_norm, 4)
             chunk['bm25_score_norm'] = round(bm25_norm, 4)
+            chunk['code_search_score_norm'] = round(code_norm, 4)
             chunk['hybrid_score'] = round(hybrid, 4)
+            chunk['query_type'] = query_classification['type']
+            chunk['query_type_confidence'] = query_classification['confidence']
 
         # =================================================================
         # STEP 7: Sort by hybrid_score descending, return top_k

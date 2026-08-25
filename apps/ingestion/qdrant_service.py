@@ -61,6 +61,7 @@ import uuid as uuid_lib
 from django.conf import settings
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
+from apps.ingestion.github_metadata import extract_github_result_fields
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +86,13 @@ class QdrantService:
         """
         self.host = getattr(settings, 'QDRANT_HOST', 'localhost')
         self.port = getattr(settings, 'QDRANT_PORT', 6333)
+        self.api_key = getattr(settings, 'QDRANT_API_KEY', '') or None
         self.collection_name = getattr(
             settings, 'QDRANT_COLLECTION_NAME', 'engineering_docs'
         )
         self.dimension = getattr(settings, 'EMBEDDING_DIMENSION', 384)
 
-        self.client = QdrantClient(host=self.host, port=self.port)
+        self.client = QdrantClient(host=self.host, port=self.port, api_key=self.api_key)
         logger.info(f"QdrantService connected to {self.host}:{self.port}")
 
     def create_collection(self, collection_name: str | None = None) -> bool:
@@ -207,7 +209,16 @@ class QdrantService:
                 'section_heading': chunk.get('section_heading'),
                 'char_start': chunk.get('char_start'),
                 'char_end': chunk.get('char_end'),
+                'metadata': chunk.get('metadata', {}),
             }
+            payload.update(
+                extract_github_result_fields(
+                    source_type=chunk.get('source_type', ''),
+                    document_title=chunk.get('document_title', ''),
+                    metadata=chunk.get('metadata', {}),
+                    source_url=chunk.get('github_url'),
+                )
+            )
 
             points.append(
                 qdrant_models.PointStruct(
@@ -230,6 +241,10 @@ class QdrantService:
             f"Upserted {len(points)} chunks to Qdrant collection '{collection_name}'"
         )
         return point_ids
+
+    @staticmethod
+    def generate_point_id() -> str:
+        return str(uuid_lib.uuid4())
 
     def delete_document_chunks(
         self,

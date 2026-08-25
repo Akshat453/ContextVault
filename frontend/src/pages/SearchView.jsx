@@ -11,11 +11,13 @@
  *   - Ghost feedback buttons: unobtrusive, doesn't distract from answer
  */
 import { useState, useEffect, useRef, useContext } from 'react';
-import { OrgConfigContext } from '../App';
+import { AuthContext, OrgConfigContext } from '../App';
 import {
   Search, Sparkles, ThumbsUp, ThumbsDown,
-  ChevronDown, ChevronUp, Zap, ExternalLink,
+  ChevronDown, ChevronUp, Zap, ExternalLink, Code2, Copy,
 } from 'lucide-react';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { github } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import { searchQuery, submitFeedback } from '../services/api';
 import { useToast } from '../components/Toast';
 import DocumentViewerModal from '../components/DocumentViewerModal';
@@ -37,6 +39,12 @@ const CAT_COLORS = {
   wiki:       'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
   readme:     'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
 };
+
+const SOURCE_TABS = [
+  { value: 'all', label: 'All' },
+  { value: 'documents', label: 'Documents' },
+  { value: 'code', label: 'Code' },
+];
 
 // ─── Skeleton Loader ──────────────────────────────────────────────────────────
 function AnswerSkeleton() {
@@ -124,7 +132,7 @@ function TwoSignalDisplay({ result }) {
 }
 
 // ─── Render Answer with Clickable Citations ───────────────────────────────────
-function AnswerText({ text, onCitationClick }) {
+function AnswerText({ text, citations, onCitationClick }) {
   if (!text) return null;
 
   // Replace [1], [2], etc. with clickable blue badges
@@ -134,18 +142,103 @@ function AnswerText({ text, onCitationClick }) {
       {parts.map((part, i) => {
         const match = part.match(/^\[(\d+)\]$/);
         if (match) {
+          const citation = citations?.[match[1]];
+          const isGithub = citation?.source_type === 'github';
           return (
             <button
               key={i}
               onClick={() => onCitationClick(match[1])}
-              className="inline-flex items-center justify-center w-5 h-5 text-[10px] font-bold text-indigo-400 bg-indigo-500/15 border border-indigo-500/30 rounded-full align-super mx-0.5 hover:bg-indigo-500/30 transition-colors cursor-pointer"
+              className={`inline-flex items-center justify-center min-w-5 h-5 px-1 text-[10px] font-bold rounded-full align-super mx-0.5 transition-colors cursor-pointer ${
+                isGithub
+                  ? 'text-sky-300 bg-sky-500/15 border border-sky-500/30 hover:bg-sky-500/30 gap-0.5'
+                  : 'text-indigo-400 bg-indigo-500/15 border border-indigo-500/30 hover:bg-indigo-500/30'
+              }`}
             >
+              {isGithub && <Code2 className="w-2.5 h-2.5" />}
               {match[1]}
             </button>
           );
         }
         return <span key={i}>{part}</span>;
       })}
+    </div>
+  );
+}
+
+function GitHubSourceCard({ num, cite }) {
+  const language = cite.language || (cite.file_type === 'config' ? 'yaml' : 'text');
+  const preview = (cite.code_preview || cite.citation_excerpt || cite.chunk_preview || '').trim();
+  const lineRange = cite.start_line && cite.end_line ? `Lines ${cite.start_line}-${cite.end_line}` : 'Lines unavailable';
+  const filePath = cite.file_path || cite.file_name || cite.document_title || 'Unknown file';
+  const repoName = cite.repo_name || 'Unknown repo';
+  const isCodeLike = ['code', 'config'].includes(cite.file_type);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(preview || cite.citation_excerpt || '');
+    } catch (_) {
+      // no-op
+    }
+  }
+
+  return (
+    <div id={`source-${num}`} className="p-4 bg-slate-800/50 rounded-2xl border border-slate-700/40 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-sky-500/30 bg-sky-500/10 text-sky-300 text-[10px] font-semibold uppercase">
+              <Code2 className="w-3 h-3" />
+              {cite.file_type || 'github'}
+            </span>
+            <span className="text-[10px] text-slate-500">
+              {lineRange}
+            </span>
+          </div>
+          <p className="font-semibold text-slate-100 text-sm break-all">{filePath}</p>
+          <p className="text-xs text-slate-400 break-all">{repoName} / {filePath.split('/').join(' / ')}</p>
+        </div>
+        <button className="flex-shrink-0 w-7 h-7 bg-sky-500/15 text-sky-300 rounded-full flex items-center justify-center text-xs font-bold border border-sky-500/30">
+          {num}
+        </button>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-slate-700/50">
+        {isCodeLike ? (
+          <SyntaxHighlighter
+            language={String(language).toLowerCase()}
+            style={github}
+            customStyle={{ margin: 0, fontSize: '12px', maxHeight: '280px', background: '#e2e8f0' }}
+            wrapLongLines
+          >
+            {(preview || '// No preview available').split('\n').slice(0, 15).join('\n')}
+          </SyntaxHighlighter>
+        ) : (
+          <div className="bg-slate-950/70 p-4 text-sm text-slate-300 whitespace-pre-wrap max-h-72 overflow-auto">
+            {preview || 'No preview available.'}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2">
+        {cite.github_url && (
+          <a
+            href={cite.github_url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-100 bg-slate-700 hover:bg-slate-600 transition-colors"
+          >
+            View on GitHub
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
+        <button
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 bg-slate-800 border border-slate-700 hover:border-slate-500 transition-colors"
+        >
+          <Copy className="w-3 h-3" />
+          Copy
+        </button>
+      </div>
     </div>
   );
 }
@@ -169,6 +262,9 @@ function SourcesSection({ citations, onCitationClick }) {
       {expanded && (
         <div className="space-y-2.5">
           {Object.entries(citations).map(([num, cite]) => {
+            if (cite.source_type === 'github') {
+              return <GitHubSourceCard key={num} num={num} cite={cite} />;
+            }
             const catClass = CAT_COLORS[cite.doc_category] || 'bg-slate-500/15 text-slate-400 border-slate-500/30';
             return (
               <div
@@ -263,6 +359,7 @@ export default function SearchView() {
   const { addToast } = useToast();
   const searchInputRef = useRef(null);
   const { configData } = useContext(OrgConfigContext);
+  const { user } = useContext(AuthContext);
 
   const TEAMS = configData?.organisation?.teams || [
     { name: 'SRE' }, { name: 'Backend' }, { name: 'Frontend' }, 
@@ -278,6 +375,8 @@ export default function SearchView() {
   const [error, setError] = useState(null);
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [viewerModal, setViewerModal] = useState({ isOpen: false, citation: null });
+  const [activeSourceType, setActiveSourceType] = useState('all');
+  const isViewer = user?.role === 'viewer';
 
   // ⌘K keyboard shortcut — focuses the search bar
   useEffect(() => {
@@ -305,8 +404,15 @@ export default function SearchView() {
     setFeedbackSent(false);
 
     const filters = {};
-    if (activeTeam) filters.team_owner = activeTeam;
+    if (activeTeam && !isViewer) filters.team_owner = activeTeam;
     if (activeCat) filters.doc_category = activeCat;
+    if (activeSourceType === 'code') {
+      filters.source_type = 'github';
+      filters.file_type = 'code';
+    }
+    if (activeSourceType === 'documents') {
+      filters.exclude_file_type = 'code';
+    }
 
     const { data, error: err } = await searchQuery(q, filters);
     setLoading(false);
@@ -330,7 +436,9 @@ export default function SearchView() {
   // Citation click handler
   const handleCitationClick = (numStr) => {
     const cite = result.citations[numStr];
-    if (cite && (cite.page_primary || cite.section_heading)) {
+    if (cite?.source_type === 'github' && cite.github_url) {
+      window.open(cite.github_url, '_blank', 'noopener,noreferrer');
+    } else if (cite?.source_type === 'pdf' && (cite.page_primary || cite.section_heading)) {
       setViewerModal({ isOpen: true, citation: cite });
     } else {
       addToast('No precise location metadata available for this source', 'error', 3000);
@@ -354,6 +462,11 @@ export default function SearchView() {
         <p className="text-slate-500 text-sm">
           Ask anything about your internal engineering documentation
         </p>
+        {isViewer && user?.team && (
+          <p className="mt-2 text-xs text-sky-300/80">
+            Your searches are automatically restricted to the {user.team} team.
+          </p>
+        )}
       </div>
 
       {/* ── Search Bar ── */}
@@ -386,8 +499,23 @@ export default function SearchView() {
 
         {/* ── Filter Chips ── */}
         <div className="flex flex-wrap gap-2 mt-4">
+          {SOURCE_TABS.map(tab => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setActiveSourceType(tab.value)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-all duration-200 ${
+                activeSourceType === tab.value
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
+                  : 'bg-slate-800/40 text-slate-500 border-slate-700/40 hover:text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <div className="w-px h-6 bg-slate-700/40 mx-1 self-center" />
           {/* Team chips */}
-          {TEAMS.map(team => (
+          {!isViewer && TEAMS.map(team => (
             <div key={team.name} className="relative group flex">
               <button
                 type="button"
@@ -460,7 +588,7 @@ export default function SearchView() {
             )}
 
             {/* Answer text with citations */}
-            <AnswerText text={result.answer} onCitationClick={handleCitationClick} />
+            <AnswerText text={result.answer} citations={result.citations} onCitationClick={handleCitationClick} />
 
             {/* Two-signal confidence display */}
             <TwoSignalDisplay result={result} />

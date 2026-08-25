@@ -72,6 +72,8 @@ import time
 from django.conf import settings
 from groq import Groq
 
+from apps.core.rate_limits import increment_llm_token_usage
+
 logger = logging.getLogger(__name__)
 
 
@@ -170,6 +172,7 @@ class LLMService:
                 f"(prompt={prompt_tokens}, completion={completion_tokens}), "
                 f"time={response_time_ms}ms"
             )
+            increment_llm_token_usage(total_tokens)
 
             return {
                 'answer_text': answer_text,

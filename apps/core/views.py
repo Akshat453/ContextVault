@@ -74,7 +74,10 @@ def health_check(request):
     # check doesn't hang if Qdrant is completely unreachable.
     qdrant_url = f"http://{settings.QDRANT_HOST}:{settings.QDRANT_PORT}"
     try:
-        response = requests.get(qdrant_url, timeout=3)
+        headers = {}
+        if getattr(settings, 'QDRANT_API_KEY', ''):
+            headers['api-key'] = settings.QDRANT_API_KEY
+        response = requests.get(qdrant_url, timeout=3, headers=headers)
         health_status['services']['qdrant'] = {
             'status': 'healthy',
             'host': settings.QDRANT_HOST,

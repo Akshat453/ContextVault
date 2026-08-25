@@ -45,17 +45,26 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.decorators import method_decorator
+from django_ratelimit.decorators import ratelimit
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import IsAdminRole, IsEditorOrAdminRole
+from apps.core.rate_limits import get_exceeded_rate_limit_window, get_upload_rate_limit
 from .models import Document
 from .serializers import DocumentSerializer
-from .validators import validate_file_type, validate_file_size
+from .validators import get_sanitized_markdown_bytes, validate_file_size, validate_file_type
 from apps.ingestion.models import Chunk
+from apps.ingestion.tasks import process_document_task
 
 logger = logging.getLogger(__name__)
+
+
+def _upload_rate(group, request):
+    return settings.UPLOAD_RATE_LIMIT_PER_HOUR
 
 
 def _build_document_file_url(document: Document) -> str | None:
@@ -94,6 +103,45 @@ def _resolve_document_file_path(document: Document) -> Path | None:
 
 def _normalize_search_text(text: str) -> str:
     return ' '.join((text or '').split())
+
+
+def _delete_document(document: Document) -> dict:
+    """Delete a document and return cleanup details for the API response."""
+    title = document.title
+    chunk_count = document.chunk_count
+
+    qdrant_deleted = 0
+    try:
+        from apps.ingestion.qdrant_service import QdrantService
+        qdrant = QdrantService()
+        qdrant_deleted = qdrant.delete_document_chunks(str(document.id))
+    except Exception as exc:
+        logger.warning("Could not delete Qdrant vectors for document %s: %s", document.id, exc)
+
+    try:
+        resolved_path = _resolve_document_file_path(document)
+        if resolved_path and resolved_path.exists():
+            os.remove(resolved_path)
+            logger.info("Deleted file: %s", resolved_path)
+    except OSError as exc:
+        logger.warning("Could not delete file %s: %s", document.file_path, exc)
+
+    document.delete()
+
+    logger.info(
+        "Document deleted: '%s' — %s chunks removed from PostgreSQL, %s vectors removed from Qdrant",
+        title,
+        chunk_count,
+        qdrant_deleted,
+    )
+
+    return {
+        'message': f"Document '{title}' deleted successfully.",
+        'details': {
+            'chunks_deleted': chunk_count,
+            'qdrant_vectors_deleted': qdrant_deleted,
+        },
+    }
 
 
 def _build_highlight_candidates(page_text: str, overlap_text: str) -> list[str]:
@@ -241,7 +289,7 @@ class DocumentUploadView(APIView):
     """
     POST /api/documents/upload/
 
-    Upload a document file and run the ingestion pipeline on it.
+    Upload a document file and queue the ingestion pipeline asynchronously.
 
     Accepts multipart/form-data with:
       - file: The document file (.pdf or .md)
@@ -253,14 +301,14 @@ class DocumentUploadView(APIView):
       2. We validate file type (.pdf or .md) and size (≤ 50MB)
       3. The file is saved to disk at MEDIA_ROOT/documents/
       4. A Document record is created in PostgreSQL with status="queued"
-      5. The IngestionPipeline runs: extract → chunk → embed → store in Qdrant
+      5. A Celery task is queued for extract → chunk → embed → store in Qdrant
       6. Document status becomes "indexed" (success) or "failed" (error)
-      7. Response is returned with the result
+      7. The frontend polls the document detail endpoint for status
 
     Status codes:
-      201 Created     → Document uploaded and indexed successfully
+      202 Accepted    → Document uploaded and queued successfully
       400 Bad Request → Invalid file type, file too large, or missing file
-      500 Internal    → Pipeline error (extraction/chunking/embedding failed)
+      500 Internal    → Failed to save the file or queue the background task
     """
 
     # Tell DRF to accept multipart file uploads.
@@ -268,15 +316,25 @@ class DocumentUploadView(APIView):
     # MultiPartParser handles file + form fields together.
     # FormParser handles regular form fields without files.
     parser_classes = [MultiPartParser, FormParser]
+    permission_classes = [IsEditorOrAdminRole]
 
+    @method_decorator(ratelimit(group='document_upload', key='ip', rate=_upload_rate, method='POST', block=False))
     def post(self, request):
         """Handle document upload and ingestion."""
+        exceeded_window = get_exceeded_rate_limit_window(
+            request,
+            [('hour', get_upload_rate_limit())],
+            group='document_upload',
+        )
+        if exceeded_window:
+            return Response(
+                {'error': 'Too many upload requests. You are limited to 10 uploads per hour.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
 
         # =====================================================================
         # STEP 1: Check that a file was provided
         # =====================================================================
-        # request.FILES is a Django MultiValueDict containing uploaded files.
-        # The key 'file' matches the field name in the form/curl command.
         file = request.FILES.get('file')
         if not file:
             return Response(
@@ -291,7 +349,6 @@ class DocumentUploadView(APIView):
             source_type = validate_file_type(file)
             validate_file_size(file)
         except DjangoValidationError as e:
-            # DjangoValidationError.messages is a list of error strings
             return Response(
                 {'error': e.messages[0] if e.messages else str(e)},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -300,44 +357,35 @@ class DocumentUploadView(APIView):
         # =====================================================================
         # STEP 3: Save the file to disk
         # =====================================================================
-        # Generate a unique filename to prevent collisions.
-        # "report.pdf" → "a1b2c3d4_report.pdf"
-        # WHY unique prefix? Two teams might upload "runbook.pdf" —
-        # without unique names, the second upload overwrites the first.
         unique_prefix = str(uuid_lib.uuid4())[:8]
         safe_filename = f"{unique_prefix}_{file.name}"
         upload_dir = os.path.join(settings.MEDIA_ROOT, 'documents')
         os.makedirs(upload_dir, exist_ok=True)
         file_path = os.path.join(upload_dir, safe_filename)
 
-        # Write the uploaded file to disk in chunks.
-        # WHY chunks? Large files (50MB) shouldn't be loaded entirely
-        # into memory. file.chunks() yields ~64KB pieces.
         with open(file_path, 'wb') as destination:
-            for chunk in file.chunks():
-                destination.write(chunk)
+            if source_type == Document.SourceType.MARKDOWN:
+                destination.write(get_sanitized_markdown_bytes(file))
+            else:
+                for chunk in file.chunks():
+                    destination.write(chunk)
 
         logger.info(f"File saved: {file_path} ({file.size / 1024:.1f} KB)")
 
         # =====================================================================
         # STEP 4: Create Document record in PostgreSQL
         # =====================================================================
-        # Use the original filename as the title (user can update later).
-        # Store the RELATIVE path (relative to project root) so the
-        # path works regardless of deployment location.
         relative_path = os.path.relpath(file_path)
-
-        # Read optional metadata from the form fields
         team_owner = request.data.get('team_owner', '')
         doc_category = request.data.get('doc_category', 'wiki')
 
         document = Document.objects.create(
-            title=file.name,  # Original filename as default title
+            title=file.name,
             source_type=source_type,
             file_path=relative_path,
             team_owner=team_owner,
             doc_category=doc_category,
-            status='queued',
+            status=Document.ProcessingStatus.QUEUED,
         )
 
         logger.info(
@@ -346,63 +394,43 @@ class DocumentUploadView(APIView):
         )
 
         # =====================================================================
-        # STEP 5: Run the ingestion pipeline (synchronous for now)
+        # STEP 5: Queue the ingestion pipeline task
         # =====================================================================
-        # TODO: In production, this should be a Celery task:
-        #   from apps.ingestion.tasks import process_document_task
-        #   process_document_task.delay(str(document.id))
-        #   return Response({...status: "queued"}, status=202)
         try:
-            from apps.ingestion.pipeline import IngestionPipeline
-            pipeline = IngestionPipeline()
-            result = pipeline.process_document(str(document.id))
+            async_result = process_document_task.delay(str(document.id))
         except Exception as e:
-            logger.error(f"Pipeline initialization failed: {e}")
-            document.status = 'failed'
+            logger.error("Failed to enqueue ingestion task for %s: %s", document.id, e)
+            document.status = Document.ProcessingStatus.FAILED
             document.error_message = str(e)
             document.save(update_fields=['status', 'error_message', 'updated_at'])
             return Response(
                 {
                     'document_id': str(document.id),
                     'title': document.title,
-                    'status': 'failed',
+                    'status': Document.ProcessingStatus.FAILED,
                     'chunk_count': 0,
-                    'message': f'Pipeline error: {str(e)}',
+                    'message': f'Failed to queue ingestion task: {str(e)}',
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
         # =====================================================================
-        # STEP 6: Return the result
+        # STEP 6: Return immediately while processing continues in the worker
         # =====================================================================
-        if result['status'] == 'indexed':
-            return Response(
-                {
-                    'document_id': str(document.id),
-                    'title': document.title,
-                    'status': 'indexed',
-                    'chunk_count': result['chunk_count'],
-                    'message': (
-                        f"Document '{document.title}' uploaded and indexed "
-                        f"successfully. {result['chunk_count']} chunks created."
-                    ),
-                },
-                # 201 Created — a new resource was successfully created.
-                # Not 200, because 200 means "request processed" but doesn't
-                # imply a new resource. 201 is semantically correct for uploads.
-                status=status.HTTP_201_CREATED,
-            )
-        else:
-            return Response(
-                {
-                    'document_id': str(document.id),
-                    'title': document.title,
-                    'status': 'failed',
-                    'chunk_count': 0,
-                    'message': f"Ingestion failed: {result.get('error', 'Unknown error')}",
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return Response(
+            {
+                'document_id': str(document.id),
+                'task_id': async_result.id,
+                'title': document.title,
+                'status': Document.ProcessingStatus.QUEUED,
+                'chunk_count': 0,
+                'message': (
+                    f"Document '{document.title}' uploaded successfully and queued for processing. "
+                    "Poll GET /api/documents/{id}/ until the status becomes indexed or failed."
+                ),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class DocumentListView(APIView):
@@ -431,6 +459,8 @@ class DocumentListView(APIView):
       It's safe (no side effects), idempotent (calling it twice
       gives the same result), and cacheable.
     """
+
+    permission_classes = [IsEditorOrAdminRole]
 
     def get(self, request):
         """Return filtered list of documents."""
@@ -496,6 +526,8 @@ class DocumentDetailView(APIView):
       The user can verify that chunking worked correctly.
     """
 
+    permission_classes = [IsEditorOrAdminRole]
+
     def get(self, request, document_id):
         """Return document details with chunk previews."""
 
@@ -538,6 +570,23 @@ class DocumentDetailView(APIView):
 
         return Response(doc_data)
 
+    def delete(self, request, document_id):
+        if request.user.role != 'admin':
+            return Response(
+                {'detail': IsAdminRole.message},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        try:
+            document = Document.objects.get(id=document_id)
+        except Document.DoesNotExist:
+            return Response(
+                {'error': f'Document not found: {document_id}'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return Response(_delete_document(document), status=status.HTTP_200_OK)
+
 
 class DocumentDeleteView(APIView):
     """
@@ -572,10 +621,10 @@ class DocumentDeleteView(APIView):
       should not cause an error (the second call returns 404, which is fine).
     """
 
+    permission_classes = [IsAdminRole]
+
     def delete(self, request, document_id):
         """Delete document from PostgreSQL and Qdrant."""
-
-        # Look up the document
         try:
             document = Document.objects.get(id=document_id)
         except Document.DoesNotExist:
@@ -584,53 +633,15 @@ class DocumentDeleteView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        title = document.title
-        chunk_count = document.chunk_count
-
-        # Step 1: Delete vectors from Qdrant
-        qdrant_deleted = 0
-        try:
-            from apps.ingestion.qdrant_service import QdrantService
-            qdrant = QdrantService()
-            qdrant_deleted = qdrant.delete_document_chunks(str(document.id))
-        except Exception as e:
-            # Log but don't fail the deletion — PostgreSQL cleanup is more
-            # important. Orphan Qdrant vectors are harmless (they'll return
-            # in search results but the chunk lookup will find nothing).
-            logger.warning(
-                f"Could not delete Qdrant vectors for document {document_id}: {e}"
-            )
-
-        # Step 2: Delete the file from disk (optional cleanup)
-        try:
-            if document.file_path and os.path.exists(document.file_path):
-                os.remove(document.file_path)
-                logger.info(f"Deleted file: {document.file_path}")
-        except OSError as e:
-            logger.warning(f"Could not delete file {document.file_path}: {e}")
-
-        # Step 3: Delete from PostgreSQL (CASCADE deletes Chunks automatically)
-        document.delete()
-
-        logger.info(
-            f"Document deleted: '{title}' — "
-            f"{chunk_count} chunks removed from PostgreSQL, "
-            f"{qdrant_deleted} vectors removed from Qdrant"
-        )
-
-        return Response({
-            'message': f"Document '{title}' deleted successfully.",
-            'details': {
-                'chunks_deleted': chunk_count,
-                'qdrant_vectors_deleted': qdrant_deleted,
-            },
-        })
+        return Response(_delete_document(document), status=status.HTTP_200_OK)
 
 class DocumentPageView(APIView):
     """
     GET /api/documents/{doc_id}/page/{page_number}/
     Returns the specific page data along with a rendered base64 PNG image for PDF sources.
     """
+    permission_classes = [IsEditorOrAdminRole]
+
     def get(self, request, document_id, page_number):
         try:
             document = Document.objects.get(id=document_id)
@@ -731,6 +742,8 @@ class DocumentSectionView(APIView):
     GET /api/documents/{doc_id}/section/{heading_slug}/
     Returns all chunks that belong to the specified markdown or PDF section.
     """
+    permission_classes = [IsEditorOrAdminRole]
+
     def get(self, request, document_id, heading_slug):
         try:
             document = Document.objects.get(id=document_id)

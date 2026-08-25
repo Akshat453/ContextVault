@@ -72,6 +72,7 @@ import logging
 
 from django.conf import settings
 from apps.core.org_config import build_org_prompt_addition
+from apps.ingestion.github_metadata import normalize_github_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -136,20 +137,41 @@ class PromptBuilder:
         context_parts = []
         for i, chunk in enumerate(chunks, start=1):
             title = chunk.get('document_title', 'Unknown')
-            team = chunk.get('team_owner', 'Unknown')
-            category = chunk.get('doc_category', 'Unknown')
-            page = chunk.get('page_primary')
-            section = chunk.get('section_heading')
-
-            page_str = f" | Page {page}" if page else ""
-            section_str = f" | Section: {section}" if section else ""
-
-            # Each chunk gets a label with metadata so GPT can reference it
-            label = (
-                f"[{i}] Source: {title}{page_str}{section_str} | "
-                f"Team: {team} | "
-                f"Category: {category}"
-            )
+            if chunk.get('source_type') == 'github':
+                github_meta = normalize_github_metadata(
+                    chunk.get('metadata') or {
+                        'repo_name': chunk.get('repo_name'),
+                        'branch': chunk.get('branch'),
+                        'file_path': chunk.get('file_path'),
+                        'file_name': chunk.get('file_name'),
+                        'file_extension': chunk.get('file_extension'),
+                        'file_type': chunk.get('file_type'),
+                        'github_url': chunk.get('github_url'),
+                        'start_line': chunk.get('start_line'),
+                        'end_line': chunk.get('end_line'),
+                    },
+                    document_title=title,
+                    source_url=chunk.get('github_url'),
+                )
+                line_range = ""
+                if github_meta.get('start_line') and github_meta.get('end_line'):
+                    line_range = f" | Lines: {github_meta['start_line']}-{github_meta['end_line']}"
+                label = (
+                    f"[{i}] Source: {github_meta['repo_name']}/{github_meta['file_path']} | "
+                    f"Type: {github_meta['file_type']}{line_range}"
+                )
+            else:
+                team = chunk.get('team_owner', 'Unknown')
+                category = chunk.get('doc_category', 'Unknown')
+                page = chunk.get('page_primary')
+                section = chunk.get('section_heading')
+                page_str = f" | Page {page}" if page else ""
+                section_str = f" | Section: {section}" if section else ""
+                label = (
+                    f"[{i}] Source: {title}{page_str}{section_str} | "
+                    f"Team: {team} | "
+                    f"Category: {category}"
+                )
             text = chunk.get('chunk_text', '')
             context_parts.append(f"{label}\n{text}")
 

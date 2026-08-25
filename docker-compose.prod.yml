@@ -1,0 +1,38 @@
+services:
+  qdrant:
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+
+  celery_worker:
+    environment:
+      DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      GROQ_API_KEY_FILE: /run/secrets/groq_api_key
+      QDRANT_API_KEY_FILE: /run/secrets/qdrant_api_key
+    secrets:
+      - django_secret_key
+      - db_password
+      - groq_api_key
+      - qdrant_api_key
+
+  celery_beat:
+    environment:
+      DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      GROQ_API_KEY_FILE: /run/secrets/groq_api_key
+      QDRANT_API_KEY_FILE: /run/secrets/qdrant_api_key
+    secrets:
+      - django_secret_key
+      - db_password
+      - groq_api_key
+      - qdrant_api_key
+
+secrets:
+  django_secret_key:
+    file: ./secrets/django_secret_key.txt
+  db_password:
+    file: ./secrets/db_password.txt
+  groq_api_key:
+    file: ./secrets/groq_api_key.txt
+  qdrant_api_key:
+    file: ./secrets/qdrant_api_key.txt

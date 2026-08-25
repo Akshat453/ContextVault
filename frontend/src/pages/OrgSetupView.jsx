@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getOrgConfig, uploadOrgConfig, startOrgSetup, getSetupStatus } from '../services/api';
-import { Upload, CheckCircle2, ArrowRight, GitBranch, FileText, FolderOpen, Loader2, XCircle, AlertTriangle, Eye, EyeOff, Trash2 } from 'lucide-react';
+import { Upload, CheckCircle2, ArrowRight, GitBranch, FileText, FolderOpen, Loader2, XCircle, AlertTriangle, Eye, EyeOff, Trash2, Code2 } from 'lucide-react';
 
 export default function OrgSetupView() {
   const navigate = useNavigate();
@@ -38,6 +38,15 @@ export default function OrgSetupView() {
       token: '',
       repos: []
     },
+    githubApp: {
+      enabled: false,
+      orgName: '',
+      appId: '',
+      installationId: '',
+      privateKeyPath: '',
+      webhookSecret: '',
+      fullSync: true
+    },
     confluence: {
       enabled: false,
       url: '',
@@ -55,7 +64,7 @@ export default function OrgSetupView() {
     }
   });
 
-  const [showToken, setShowToken] = useState({ github: false, confluence: false });
+  const [showToken, setShowToken] = useState({ github: false, confluence: false, githubApp: false });
 
   // -------------------------------------------------------------
   // STATE: Step 3 / 4 (Progress & Polling)
@@ -151,6 +160,15 @@ export default function OrgSetupView() {
       github_token: dataSources.github.enabled ? dataSources.github.token : null,
       branch: dataSources.github.enabled && dataSources.github.repos.length > 0 ? dataSources.github.repos[0].branch : 'main',
       team: dataSources.github.enabled && dataSources.github.repos.length > 0 ? dataSources.github.repos[0].team : '',
+      github_app: dataSources.githubApp.enabled ? {
+        enabled: true,
+        org_name: dataSources.githubApp.orgName,
+        app_id: dataSources.githubApp.appId,
+        installation_id: dataSources.githubApp.installationId,
+        private_key_path: dataSources.githubApp.privateKeyPath,
+        webhook_secret: dataSources.githubApp.webhookSecret,
+        full_sync: dataSources.githubApp.fullSync
+      } : null,
       
       confluence_url: dataSources.confluence.enabled ? dataSources.confluence.url : null,
       confluence_space: dataSources.confluence.enabled ? dataSources.confluence.space : null,
@@ -174,7 +192,7 @@ export default function OrgSetupView() {
 
   // Render helpers
   const isStep1Valid = orgConfig.parsedConfig !== null || orgConfig.configMode === 'skip';
-  const isStep2Valid = dataSources.github.enabled || dataSources.confluence.enabled || dataSources.bulkImport.enabled;
+  const isStep2Valid = dataSources.github.enabled || dataSources.githubApp.enabled || dataSources.confluence.enabled || dataSources.bulkImport.enabled;
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
@@ -275,6 +293,36 @@ export default function OrgSetupView() {
                   </div>
                   <p className="text-xs text-slate-500 mt-1">Stored in memory only — never persisted. Requires repo read access.</p>
                 </div>
+              </div>
+            )}
+          </div>
+
+          <div className={`border rounded-xl overflow-hidden transition-colors ${dataSources.githubApp.enabled ? 'border-sky-500/50 bg-sky-500/5' : 'border-slate-800 bg-slate-900/50'}`}>
+            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-800/50">
+              <div className="flex items-center gap-3">
+                <Code2 className={`w-5 h-5 ${dataSources.githubApp.enabled ? 'text-sky-400' : 'text-slate-500'}`} />
+                <h3 className="text-base font-medium text-slate-200">GitHub Organization App Sync</h3>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" className="sr-only peer" checked={dataSources.githubApp.enabled} onChange={(e) => setDataSources(p => ({ ...p, githubApp: { ...p.githubApp, enabled: e.target.checked } }))} />
+                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-600"></div>
+              </label>
+            </div>
+
+            {dataSources.githubApp.enabled && (
+              <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <input type="text" placeholder="Org name" value={dataSources.githubApp.orgName} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, orgName: e.target.value}}))} className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200" />
+                <input type="text" placeholder="App ID" value={dataSources.githubApp.appId} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, appId: e.target.value}}))} className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200" />
+                <input type="text" placeholder="Installation ID" value={dataSources.githubApp.installationId} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, installationId: e.target.value}}))} className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200" />
+                <div className="relative">
+                  <input type={showToken.githubApp ? "text" : "password"} placeholder="Webhook secret" value={dataSources.githubApp.webhookSecret} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, webhookSecret: e.target.value}}))} className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 pr-10" />
+                  <button className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" onClick={() => setShowToken(p => ({...p, githubApp: !p.githubApp}))}>{showToken.githubApp ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}</button>
+                </div>
+                <input type="text" placeholder="/path/to/private-key.pem" value={dataSources.githubApp.privateKeyPath} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, privateKeyPath: e.target.value}}))} className="md:col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200" />
+                <label className="md:col-span-2 flex items-center gap-2 text-sm text-slate-400">
+                  <input type="checkbox" checked={dataSources.githubApp.fullSync} onChange={e => setDataSources(p => ({...p, githubApp: {...p.githubApp, fullSync: e.target.checked}}))} />
+                  Run full sync on first onboarding
+                </label>
               </div>
             )}
           </div>

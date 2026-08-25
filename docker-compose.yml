@@ -41,12 +41,14 @@ services:
     ports:
       - "6333:6333"                     # REST API port (used by qdrant-client)
       - "6334:6334"                     # gRPC port (optional, faster protocol)
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
     volumes:
       - qdrant_data:/qdrant/storage     # Persist vectors across restarts
 
   # ---------------------------------------------------------------------------
-  # Redis - Message broker for Celery task queue
-  # Used for: async document processing (ingestion pipeline)
+  # Redis - Shared infrastructure for Celery and Django cache
+  # Used for: async document processing + query/embedding/analytics caching
   # ---------------------------------------------------------------------------
   redis:
     image: redis:7-alpine              # Lightweight Redis 7 image
@@ -56,6 +58,68 @@ services:
       - "6379:6379"                     # Default Redis port
     volumes:
       - redis_data:/data                # Persist queue data
+
+  # ---------------------------------------------------------------------------
+  # Celery worker - async document ingestion, onboarding, and code sync
+  # Startup command: celery -A config worker --loglevel=info
+  # ---------------------------------------------------------------------------
+  celery_worker:
+    image: python:3.11-slim
+    container_name: knowledge_celery_worker
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./:/app
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: knowledge_db
+      DB_USER: knowledge_user
+      DB_PASSWORD: knowledge_pass
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_CACHE_URL: redis://redis:6379/1
+    command: >
+      sh -c "pip install -r requirements.txt &&
+             celery -A config worker --loglevel=info"
+    depends_on:
+      - postgres
+      - qdrant
+      - redis
+
+  # ---------------------------------------------------------------------------
+  # Celery beat - scheduled task runner
+  # Startup command: celery -A config beat --loglevel=info
+  # ---------------------------------------------------------------------------
+  celery_beat:
+    image: python:3.11-slim
+    container_name: knowledge_celery_beat
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./:/app
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: knowledge_db
+      DB_USER: knowledge_user
+      DB_PASSWORD: knowledge_pass
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_CACHE_URL: redis://redis:6379/1
+    command: >
+      sh -c "pip install -r requirements.txt &&
+             celery -A config beat --loglevel=info"
+    depends_on:
+      - postgres
+      - qdrant
+      - redis
 
 # Named volumes - Docker manages the storage location
 volumes:
